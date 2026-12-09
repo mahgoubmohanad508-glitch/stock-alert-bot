@@ -1,1 +1,22 @@
-{}
+{
+  "SOL-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-08T00:00:00",
+  "CBOE|SELL|RSI fell below 70 (was overbought)": "2026-12-09T00:00:00",
+  "ECHO|BUY|EMA9 crossed above EMA21": "2026-12-09T00:00:00",
+  "EME|BUY|EMA9 crossed above EMA21": "2026-12-09T00:00:00",
+  "ETR|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
+  "FDX|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
+  "FTNT|SELL|RSI fell below 70 (was overbought)": "2026-12-09T00:00:00",
+  "HAS|BUY|EMA9 crossed above EMA21": "2026-12-09T00:00:00",
+  "JKHY|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
+  "MAA|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
+  "OTIS|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
+  "PANW|SELL|RSI fell below 70 (was overbought)": "2026-12-09T00:00:00",
+  "PG|SELL|RSI fell below 70 (was overbought)": "2026-12-09T00:00:00",
+  "RMD|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
+  "SBAC|BUY|EMA9 crossed above EMA21": "2026-12-09T00:00:00",
+  "SCHW|BUY|EMA9 crossed above EMA21": "2026-12-09T00:00:00",
+  "TSLA|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
+  "VST|BUY|EMA9 crossed above EMA21": "2026-12-09T00:00:00",
+  "AVAX-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-08T00:00:00",
+  "WLD-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-08T00:00:00"
+}
