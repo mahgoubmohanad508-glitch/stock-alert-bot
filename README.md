@@ -11,6 +11,7 @@ Posts BUY / SELL alerts to a Discord channel when simple technical signals fire.
   - `rsi`: BUY when RSI(14) climbs back above 30, SELL when it drops back below 70.
   - `both` (default): either one.
 - **Trade levels:** every alert includes an **entry** (the signal candle's close), a **stop-loss** at 1.5 x ATR(14) away, and **TP1/TP2/TP3** at 1R, 2R and 3R (1x, 2x, 3x the stop distance). ATR is the average daily range, so levels scale with each asset's volatility and fit 2 to 10 day swings. SELL alerts show mirrored short levels. Tune with `atr_period`, `atr_stop_mult`, `take_profit_r`.
+- **Holding time:** each TP shows an estimated number of trading days to reach it (distance to target / the asset's typical net daily move over the last 60 days). `>10d` means it's unlikely within a 10-day swing. **Hold** is a time exit: if neither a TP nor the SL is hit by then, close the trade. Tune with `min_hold_days` / `max_hold_days`.
 - **Delivery:** a Discord **webhook**, so there is no bot token and no bot account to manage.
 - **No duplicates:** `state.json` remembers what was already sent for each bar.
 

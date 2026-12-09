@@ -56,9 +56,9 @@ def format_line(res: dict) -> str:
     for s in res["signals"]:
         lv = s["levels"]
         e = lv["entry"]
-        tps = " / ".join(core.fmt_price(t) for t in lv["targets"])
+        tps = " / ".join(f"{core.fmt_price(t)} ({core.fmt_days(n, lv['time_cap'])})" for t, n in zip(lv["targets"], lv["tp_days"]))
         line += (f"\n  {'🟢' if s['side'] == 'BUY' else '🔴'} **{s['side']}** ({s['reason']})"
-                 f"\n  Entry {core.fmt_price(e)} · TP {tps} · SL {core.fmt_price(lv['stop'])}")
+                 f"\n  Entry {core.fmt_price(e)} · TP {tps} · SL {core.fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d")
     return line
 
 
@@ -98,7 +98,7 @@ def main() -> None:
             description="\n".join(format_line(r) for r in results)[:4000],
             color=0x3498DB,
         )
-        embed.set_footer(text="📈/📉 = EMA trend. SL = 1.5x ATR, TP = 1R/2R/3R. Not financial advice.")
+        embed.set_footer(text="📈/📉 = EMA trend. SL = 1.5x ATR, TP = 1R/2R/3R, ~Nd = est. trading days. Not financial advice.")
         await ctx.reply(embed=embed, mention_author=False)
 
     async def scan_wide(ctx: commands.Context, cfg: dict, which: str):

@@ -32,5 +32,7 @@
     "sp500": true,
     "top_crypto": 50,
     "max_alerts": 40
-  }
+  },
+  "min_hold_days": 2,
+  "max_hold_days": 10
 }

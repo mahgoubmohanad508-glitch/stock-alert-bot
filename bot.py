@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -64,7 +65,16 @@ def atr(bars: pd.DataFrame, period: int = 14) -> pd.Series:
     return tr.ewm(alpha=1 / period, adjust=False).mean()
 
 
-def trade_levels(side: str, entry: float, atr_value: float, cfg: dict) -> dict:
+def net_daily_move(close: pd.Series, lookback: int = 60) -> float:
+    """Typical *net* progress per day: median |5-day change| / 5 over recent history.
+
+    Smaller than ATR because prices zig-zag; it is what actually gets you to a target.
+    """
+    moves = close.diff(5).abs().dropna().tail(lookback)
+    return float(moves.median() / 5) if len(moves) else 0.0
+
+
+def trade_levels(side: str, entry: float, atr_value: float, cfg: dict, net_daily: float = 0.0) -> dict:
     """Entry, stop-loss and take-profit levels sized by ATR.
 
     Stop = entry -/+ atr_stop_mult x ATR. Targets are multiples (R) of that risk,
@@ -72,11 +82,18 @@ def trade_levels(side: str, entry: float, atr_value: float, cfg: dict) -> dict:
     """
     risk = cfg.get("atr_stop_mult", 1.5) * atr_value
     d = 1 if side == "BUY" else -1
+    rs = cfg.get("take_profit_r", [1, 2, 3])
+    lo, hi = cfg.get("min_hold_days", 2), cfg.get("max_hold_days", 10)
+    speed = net_daily if net_daily > 0 else atr_value / 2
+    days = [max(1, math.ceil(r * risk / speed)) for r in rs]
     return {
         "entry": entry,
         "stop": entry - d * risk,
-        "targets": [entry + d * r * risk for r in cfg.get("take_profit_r", [1, 2, 3])],
+        "targets": [entry + d * r * risk for r in rs],
         "atr": atr_value,
+        "tp_days": days,                       # estimated trading days to reach each target
+        "time_stop": max(lo, min(hi, days[-1])),  # exit by this day if no target/stop is hit
+        "time_cap": hi,
     }
 
 
@@ -113,7 +130,7 @@ def evaluate(close: pd.Series, cfg: dict, bars: pd.DataFrame | None = None) -> l
         atr_value = float(close.diff().abs().ewm(alpha=1 / cfg.get("atr_period", 14), adjust=False).mean().iloc[-1])
     for s in signals:
         s.update(price=float(close.iloc[-1]), rsi=float(r1), bar_time=close.index[-1].isoformat())
-        s["levels"] = trade_levels(s["side"], s["price"], atr_value, cfg)
+        s["levels"] = trade_levels(s["side"], s["price"], atr_value, cfg, net_daily_move(close))
     return signals
 
 
@@ -184,6 +201,10 @@ def fmt_price(p: float) -> str:
     return f"{p:.6f}".rstrip("0").rstrip(".")
 
 
+def fmt_days(n: int, cap: int = 10) -> str:
+    return f"~{n}d" if n <= cap else f">{cap}d"
+
+
 def pct(a: float, b: float) -> str:
     return f"{(b - a) / a * 100:+.1f}%"
 
@@ -192,8 +213,9 @@ def levels_text(lv: dict) -> str:
     """Entry / TP / SL block used by both the alerts and !scan."""
     e = lv["entry"]
     lines = [f"**Entry:** {fmt_price(e)}"]
-    lines += [f"**TP{i}:** {fmt_price(t)} ({pct(e, t)})" for i, t in enumerate(lv["targets"], 1)]
+    lines += [f"**TP{i}:** {fmt_price(t)} ({pct(e, t)}, {fmt_days(n, lv['time_cap'])})" for i, (t, n) in enumerate(zip(lv["targets"], lv["tp_days"]), 1)]
     lines.append(f"**Stop-loss:** {fmt_price(lv['stop'])} ({pct(e, lv['stop'])})")
+    lines.append(f"**Hold:** up to {lv['time_stop']} trading days. Exit then if no TP or SL is hit.")
     return "\n".join(lines)
 
 
@@ -211,7 +233,7 @@ def build_embed(symbol: str, asset: str, sig: dict, cfg: dict) -> dict:
                 {"name": "Type", "value": asset, "inline": True},
                 {"name": "Timeframe", "value": cfg["interval"], "inline": True},
             ],
-            "footer": {"text": "Levels: stop = 1.5x ATR, targets = 1R/2R/3R. Not financial advice."},
+            "footer": {"text": "SL = 1.5x ATR, TP = 1R/2R/3R, ~Nd = est. trading days. Not financial advice."},
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }]
     }
@@ -283,14 +305,14 @@ def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int
         lines = []
         for sym, asset, sig in hits[i:i + per_embed]:
             lv = sig["levels"]
-            tps = " / ".join(fmt_price(t) for t in lv["targets"])
+            tps = " / ".join(f"{fmt_price(t)} ({fmt_days(n, lv['time_cap'])})" for t, n in zip(lv["targets"], lv["tp_days"]))
             lines.append(f"{'🟢' if sig['side'] == 'BUY' else '🔴'} **{sig['side']} {sym}** · {sig['reason']}\n"
-                         f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])}")
+                         f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d")
         embeds.append({
             "title": title if i == 0 else f"{title} (cont.)",
             "description": "\n\n".join(lines)[:4000],
             "color": 0x3498DB,
-            "footer": {"text": "SL = 1.5x ATR, TP = 1R/2R/3R. Not financial advice."},
+            "footer": {"text": "SL = 1.5x ATR, TP = 1R/2R/3R, ~Nd = est. trading days. Not financial advice."},
         })
     return embeds
 
