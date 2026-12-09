@@ -221,6 +221,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)
     load_dotenv(HERE / ".env")
+    load_dotenv(HERE / "secrets.env")  # same format; handy on Windows where ".env" is awkward to create
     webhook_url = os.getenv("DISCORD_WEBHOOK_URL", "").strip() or None
     cfg = json.loads(CONFIG_PATH.read_text())
 

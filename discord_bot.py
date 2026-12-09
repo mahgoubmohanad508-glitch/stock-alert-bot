@@ -58,6 +58,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)
     load_dotenv(core.HERE / ".env")
+    load_dotenv(core.HERE / "secrets.env")
     token = os.getenv("DISCORD_BOT_TOKEN", "").strip()
     if not token:
         raise SystemExit("Set DISCORD_BOT_TOKEN in .env first (see SETUP_SERVER.md).")
