@@ -26,5 +26,11 @@
     1,
     2,
     3
-  ]
+  ],
+  "wide_scan": {
+    "enabled": true,
+    "sp500": true,
+    "top_crypto": 50,
+    "max_alerts": 40
+  }
 }

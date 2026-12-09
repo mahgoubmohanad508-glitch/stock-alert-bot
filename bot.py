@@ -234,34 +234,123 @@ def save_state(state: dict) -> None:
 
 # ---------------------------------------------------------------- main loop
 
+def _trim_closed(df: pd.DataFrame, cfg: dict, is_stock: bool) -> pd.DataFrame | None:
+    df = df[["High", "Low", "Close"]].dropna()
+    if df.empty:
+        return None
+    if cfg.get("use_closed_bars_only", True) and len(df) > 1:
+        if not bar_is_closed(df.index[-1], cfg["interval"], is_stock, pd.Timestamp.now(tz="UTC")):
+            df = df.iloc[:-1]
+    return df
+
+
+def fetch_many(symbols: list[str], cfg: dict, is_stock: bool, batch: int = 100) -> dict[str, pd.DataFrame]:
+    """Download many symbols in a few bulk requests (much faster and gentler on Yahoo)."""
+    out: dict[str, pd.DataFrame] = {}
+    for i in range(0, len(symbols), batch):
+        chunk = symbols[i:i + batch]
+        try:
+            df = yf.download(chunk, period=cfg["lookback"], interval=cfg["interval"], auto_adjust=True,
+                             group_by="ticker", threads=True, progress=False)
+        except Exception as e:
+            log.warning("bulk download failed for %d symbols: %s", len(chunk), e)
+            continue
+        for sym in chunk:
+            try:
+                sub = df[sym] if isinstance(df.columns, pd.MultiIndex) else df
+            except KeyError:
+                continue
+            bars = _trim_closed(sub, cfg, is_stock)
+            if bars is not None and len(bars) > cfg["ema_slow"] + 2:
+                out[sym] = bars
+        time.sleep(1)
+    return out
+
+
+def scan_symbols(symbols: list[str], cfg: dict, is_stock: bool) -> list[tuple[str, dict]]:
+    """Return (symbol, signal) for every symbol whose latest closed candle fired a signal."""
+    hits = []
+    for sym, bars in fetch_many(symbols, cfg, is_stock).items():
+        for sig in evaluate(bars["Close"], cfg, bars):
+            hits.append((sym, sig))
+    return hits
+
+
+def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int = 8) -> list[dict]:
+    """Compact embeds listing many signals: (symbol, asset, signal)."""
+    embeds = []
+    for i in range(0, len(hits), per_embed):
+        lines = []
+        for sym, asset, sig in hits[i:i + per_embed]:
+            lv = sig["levels"]
+            tps = " / ".join(fmt_price(t) for t in lv["targets"])
+            lines.append(f"{'🟢' if sig['side'] == 'BUY' else '🔴'} **{sig['side']} {sym}** · {sig['reason']}\n"
+                         f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])}")
+        embeds.append({
+            "title": title if i == 0 else f"{title} (cont.)",
+            "description": "\n\n".join(lines)[:4000],
+            "color": 0x3498DB,
+            "footer": {"text": "SL = 1.5x ATR, TP = 1R/2R/3R. Not financial advice."},
+        })
+    return embeds
+
+
 def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
     state = load_state()
     sent = 0
-    watch = [(s, "Stock") for s in cfg.get("stocks", [])] + [(s, "Crypto") for s in cfg.get("crypto", [])]
+    can_post = bool(webhook_url) and not dry_run
 
-    for symbol, asset in watch:
-        bars = fetch_bars(symbol, cfg, is_stock=(asset == "Stock"))
-        if bars is None:
+    # 1) Your watchlist: one detailed alert per signal.
+    watch_stocks, watch_crypto = cfg.get("stocks", []), cfg.get("crypto", [])
+    watch_hits = [(s, "Stock", g) for s, g in scan_symbols(watch_stocks, cfg, True)] + \
+                 [(s, "Crypto", g) for s, g in scan_symbols(watch_crypto, cfg, False)]
+    for symbol, asset, sig in watch_hits:
+        key = f"{symbol}|{sig['side']}|{sig['reason']}"
+        if state.get(key) == sig["bar_time"]:
             continue
-        for sig in evaluate(bars["Close"], cfg, bars):
-            key = f"{symbol}|{sig['side']}|{sig['reason']}"
-            if state.get(key) == sig["bar_time"]:
-                continue  # already alerted on this bar
-            log.info("%s %s @ %.4f (%s)", sig["side"], symbol, sig["price"], sig["reason"])
-            if dry_run or not webhook_url:
-                print(json.dumps(build_embed(symbol, asset, sig, cfg), indent=2))
-                continue  # not posted, so don't mark it as sent
+        log.info("%s %s @ %.4f (%s)", sig["side"], symbol, sig["price"], sig["reason"])
+        if not can_post:
+            print(json.dumps(build_embed(symbol, asset, sig, cfg), indent=2))
+            continue  # not posted, so don't mark it as sent
+        try:
+            post_to_discord(webhook_url, build_embed(symbol, asset, sig, cfg))
+        except requests.RequestException as e:
+            log.error("%s: Discord post failed: %s", symbol, e)
+            continue
+        state[key] = sig["bar_time"]
+        sent += 1
+
+    # 2) Wide scan (S&P 500 + top crypto): new signals grouped into summary messages.
+    ws = cfg.get("wide_scan", {})
+    if ws.get("enabled", False):
+        from universe import wide_universe
+        stocks, crypto = wide_universe(cfg)
+        stocks = [s for s in stocks if s not in watch_stocks]
+        crypto = [s for s in crypto if s not in watch_crypto]
+        hits = [(s, "Stock", g) for s, g in scan_symbols(stocks, cfg, True)] + \
+               [(s, "Crypto", g) for s, g in scan_symbols(crypto, cfg, False)]
+        new = [(s, a, g) for s, a, g in hits if state.get(f"{s}|{g['side']}|{g['reason']}") != g["bar_time"]]
+        new = new[: ws.get("max_alerts", 40)]
+        log.info("Wide scan: %d stocks + %d crypto, %d new signal(s)", len(stocks), len(crypto), len(new))
+        if new:
+            embeds = summary_embeds(f"Market scan: {len(new)} new signal(s)", new)
+            if not can_post:
+                print(json.dumps(embeds, indent=2))
             else:
                 try:
-                    post_to_discord(webhook_url, build_embed(symbol, asset, sig, cfg))
+                    for j in range(0, len(embeds), 10):  # Discord allows 10 embeds per message
+                        post_to_discord(webhook_url, {"embeds": embeds[j:j + 10]})
+                    for s, _, g in new:
+                        state[f"{s}|{g['side']}|{g['reason']}"] = g["bar_time"]
+                    sent += len(new)
                 except requests.RequestException as e:
-                    log.error("%s: Discord post failed: %s", symbol, e)
-                    continue
-            state[key] = sig["bar_time"]
-            sent += 1
+                    log.error("Discord post failed for market scan: %s", e)
 
+    # Forget alerts older than 30 days so state.json stays small.
+    cutoff = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=30)).isoformat()
+    state = {k: v for k, v in state.items() if v >= cutoff}
     save_state(state)
-    log.info("Checked %d symbols, %d new alert(s)", len(watch), sent)
+    log.info("Done, %d new alert(s) sent", sent)
     return sent
 
 

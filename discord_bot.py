@@ -2,6 +2,8 @@
 
   !scan              scan the whole watchlist in config.json
   !scan TSLA BTC-USD scan just these symbols
+  !scan all          scan the S&P 500 + top 50 crypto, list only signals
+  !scan stocks       / !scan crypto: just one side
 
 Shows each symbol's price, RSI and EMA trend, and any BUY/SELL signal on the
 latest closed daily candle. The automatic daily alerts still come from
@@ -83,6 +85,9 @@ def main() -> None:
         if allowed_channel and str(ctx.channel.id) != allowed_channel:
             return
         cfg = json.loads(core.CONFIG_PATH.read_text())
+        if [x.lower() for x in symbols] in (["all"], ["stocks"], ["crypto"]):
+            await scan_wide(ctx, cfg, symbols[0].lower())
+            return
         watch = [s.upper() for s in symbols] or cfg.get("stocks", []) + cfg.get("crypto", [])
         watch = watch[:MAX_SYMBOLS]
         async with ctx.typing():
@@ -96,9 +101,29 @@ def main() -> None:
         embed.set_footer(text="📈/📉 = EMA trend. SL = 1.5x ATR, TP = 1R/2R/3R. Not financial advice.")
         await ctx.reply(embed=embed, mention_author=False)
 
+    async def scan_wide(ctx: commands.Context, cfg: dict, which: str):
+        """!scan all / stocks / crypto: S&P 500 and/or top crypto, only symbols with signals."""
+        from universe import wide_universe
+        stocks, crypto = await asyncio.to_thread(wide_universe, cfg)
+        stocks = stocks if which in ("all", "stocks") else []
+        crypto = crypto if which in ("all", "crypto") else []
+        await ctx.reply(f"Scanning {len(stocks)} stocks and {len(crypto)} coins, this takes a minute or two...", mention_author=False)
+        async with ctx.typing():
+            hits = [(s, "Stock", g) for s, g in await asyncio.to_thread(core.scan_symbols, stocks, cfg, True)]
+            hits += [(s, "Crypto", g) for s, g in await asyncio.to_thread(core.scan_symbols, crypto, cfg, False)]
+        if not hits:
+            await ctx.reply("No signals on the latest daily candle.", mention_author=False)
+            return
+        hits.sort(key=lambda h: (h[2]["side"], h[0]))
+        embeds = core.summary_embeds(f"Market scan: {len(hits)} signal(s)", hits)
+        for j in range(0, len(embeds), 10):
+            await ctx.reply(embeds=[discord.Embed.from_dict(e) for e in embeds[j:j + 10]], mention_author=False)
+
     @client.command(name="help")
     async def help_cmd(ctx: commands.Context):
-        await ctx.reply("`!scan` scans the watchlist. `!scan TSLA BTC-USD` scans specific symbols.", mention_author=False)
+        await ctx.reply("`!scan` scans your watchlist. `!scan TSLA BTC-USD` scans specific symbols. "
+                        "`!scan all` scans the S&P 500 + top 50 crypto and lists only signals "
+                        "(`!scan stocks` / `!scan crypto` for one side).", mention_author=False)
 
     client.run(token, log_handler=None)
 
