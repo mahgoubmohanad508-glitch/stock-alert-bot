@@ -74,7 +74,9 @@ def top_crypto(n: int = 50) -> list[str]:
             name = (c.get("name") or "").lower()
             if sym in skip or not sym.isalnum():
                 continue
-            if 0.97 <= price <= 1.03 or "usd" in name or "dollar" in name or "treasury" in name or "gold" in name:
+            move = abs(c.get("price_change_percentage_24h") or 0)
+            pegged = 0.97 <= price <= 1.03 and move < 0.5  # sits at $1 and doesn't move
+            if pegged or "usd" in name or "dollar" in name or "treasury" in name or "gold" in name:
                 continue  # catches new stablecoins / tokenized funds by price or name
             coins.append(sym)
         coins = list(dict.fromkeys(coins))
