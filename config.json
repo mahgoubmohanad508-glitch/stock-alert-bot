@@ -37,5 +37,32 @@
   "min_hold_days": 2,
   "max_hold_days": 10,
   "fit_targets_to_hold": true,
-  "min_reward_r": 1.0
+  "min_reward_r": 1.0,
+  "broker": "FxPro",
+  "broker_crypto": [
+    "BTC",
+    "ETH",
+    "XRP",
+    "LTC",
+    "BCH",
+    "ADA",
+    "DOT",
+    "LINK",
+    "UNI",
+    "DOGE",
+    "SOL",
+    "AAVE",
+    "FIL",
+    "XLM",
+    "TRX",
+    "VET",
+    "XTZ",
+    "EOS",
+    "AVAX",
+    "ATOM",
+    "ALGO",
+    "BNB",
+    "SUSHI",
+    "THETA"
+  ]
 }

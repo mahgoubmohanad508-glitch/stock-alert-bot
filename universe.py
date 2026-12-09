@@ -93,7 +93,11 @@ def wide_universe(cfg: dict) -> tuple[list[str], list[str]]:
     """(stocks, crypto) for the wide scan, based on config['wide_scan']."""
     ws = cfg.get("wide_scan", {})
     stocks = sp500() if ws.get("sp500", True) else []
-    crypto = top_crypto(ws.get("top_crypto", 50)) if ws.get("top_crypto", 50) else []
+    broker = cfg.get("broker_crypto")  # coins your broker actually lists; overrides the CoinGecko top list
+    if broker:
+        crypto = [c if c.upper().endswith("-USD") else f"{c.upper()}-USD" for c in broker]
+    else:
+        crypto = top_crypto(ws.get("top_crypto", 50)) if ws.get("top_crypto", 50) else []
     return stocks, crypto
 
 

@@ -61,3 +61,6 @@ It then runs by itself after the US stock close (weekdays) and after the crypto 
 ## Wide market scan
 With `wide_scan.enabled` in `config.json`, every run also scans the **S&P 500** and the **top 50 crypto coins** (by market cap, from CoinGecko, stablecoins removed) and posts only the symbols with a new signal, grouped into summary messages (max `max_alerts` per run). Your `stocks` / `crypto` watchlist still gets detailed individual alerts.
 In Discord: `!scan all`, `!scan stocks` or `!scan crypto`. Refresh the S&P 500 list with `python universe.py --refresh`.
+
+## Matching your broker
+`broker_crypto` in `config.json` limits the crypto scan to coins your broker lists (set up for FxPro by default; edit it to match the Crypto list in your app). Remove the key to scan CoinGecko's top 50 instead. Stock alerts show the company name so you can search for it in your app.
