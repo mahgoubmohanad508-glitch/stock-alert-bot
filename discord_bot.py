@@ -1,0 +1,100 @@
+"""Discord bot with a !scan command, for on-demand checks.
+
+  !scan              scan the whole watchlist in config.json
+  !scan TSLA BTC-USD scan just these symbols
+
+Shows each symbol's price, RSI and EMA trend, and any BUY/SELL signal on the
+latest closed daily candle. The automatic daily alerts still come from
+bot.py (GitHub Actions); this bot only answers commands.
+
+Needs DISCORD_BOT_TOKEN in .env (see SETUP_SERVER.md). Never share the token.
+NOT FINANCIAL ADVICE.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+
+import discord
+from discord.ext import commands
+from dotenv import load_dotenv
+
+import bot as core
+
+log = logging.getLogger("scan-bot")
+MAX_SYMBOLS = 25
+
+
+def scan_symbol(symbol: str, cfg: dict) -> dict:
+    is_stock = not symbol.upper().endswith(("-USD", "-USDT", "-EUR"))
+    close = core.fetch_closes(symbol, cfg, is_stock=is_stock)
+    if close is None or len(close) < cfg["ema_slow"] + 2:
+        return {"symbol": symbol, "error": "no data"}
+    fast = core.ema(close, cfg["ema_fast"]).iloc[-1]
+    slow = core.ema(close, cfg["ema_slow"]).iloc[-1]
+    r = core.rsi(close, cfg["rsi_period"]).iloc[-1]
+    return {
+        "symbol": symbol,
+        "price": float(close.iloc[-1]),
+        "rsi": float(r),
+        "trend": "up" if fast > slow else "down",
+        "signals": core.evaluate(close, cfg),
+    }
+
+
+def format_line(res: dict) -> str:
+    if "error" in res:
+        return f"⚪ **{res['symbol']}**: no data (check the symbol)"
+    sig = " ".join(f"{'🟢' if s['side'] == 'BUY' else '🔴'} **{s['side']}** ({s['reason']})" for s in res["signals"])
+    trend = "📈" if res["trend"] == "up" else "📉"
+    price = f"{res['price']:,.4f}".rstrip("0").rstrip(".")
+    return f"{trend} **{res['symbol']}** {price} · RSI {res['rsi']:.0f}" + (f"\n  {sig}" if sig else "")
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("yfinance").setLevel(logging.CRITICAL)
+    load_dotenv(core.HERE / ".env")
+    token = os.getenv("DISCORD_BOT_TOKEN", "").strip()
+    if not token:
+        raise SystemExit("Set DISCORD_BOT_TOKEN in .env first (see SETUP_SERVER.md).")
+    allowed_channel = os.getenv("DISCORD_CHANNEL_ID", "").strip()
+
+    intents = discord.Intents.default()
+    intents.message_content = True  # needed for "!" commands; enable it in the Developer Portal too
+    client = commands.Bot(command_prefix="!", intents=intents, help_command=None)
+
+    @client.event
+    async def on_ready():
+        log.info("Logged in as %s", client.user)
+
+    @client.command(name="scan")
+    async def scan(ctx: commands.Context, *symbols: str):
+        if allowed_channel and str(ctx.channel.id) != allowed_channel:
+            return
+        cfg = json.loads(core.CONFIG_PATH.read_text())
+        watch = [s.upper() for s in symbols] or cfg.get("stocks", []) + cfg.get("crypto", [])
+        watch = watch[:MAX_SYMBOLS]
+        async with ctx.typing():
+            results = await asyncio.gather(*(asyncio.to_thread(scan_symbol, s, cfg) for s in watch))
+        hits = sum(len(r.get("signals", [])) for r in results)
+        embed = discord.Embed(
+            title=f"Scan: {hits} signal(s) on the latest {cfg['interval']} candle",
+            description="\n".join(format_line(r) for r in results)[:4000],
+            color=0x3498DB,
+        )
+        embed.set_footer(text="📈/📉 = EMA trend. Indicator signals only. Not financial advice.")
+        await ctx.reply(embed=embed, mention_author=False)
+
+    @client.command(name="help")
+    async def help_cmd(ctx: commands.Context):
+        await ctx.reply("`!scan` scans the watchlist. `!scan TSLA BTC-USD` scans specific symbols.", mention_author=False)
+
+    client.run(token, log_handler=None)
+
+
+if __name__ == "__main__":
+    main()

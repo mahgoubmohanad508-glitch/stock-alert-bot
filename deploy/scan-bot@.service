@@ -1,0 +1,16 @@
+# systemd service: keeps the !scan bot running and restarts it if it crashes or the server reboots.
+# Installed by deploy/install.sh. Assumes the repo is at ~/stock-alert-bot.
+[Unit]
+Description=Discord !scan bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=%i
+WorkingDirectory=/home/%i/stock-alert-bot
+ExecStart=/home/%i/stock-alert-bot/.venv/bin/python discord_bot.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

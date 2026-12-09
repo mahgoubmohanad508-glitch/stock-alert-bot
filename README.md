@@ -51,3 +51,6 @@ It then runs by itself after the US stock close (weekdays) and after the crypto 
 
 ## Or run it on your PC
 `python bot.py` checks every `check_every_minutes` (4 hours by default) while the PC is on.
+
+## On-demand `!scan` command
+`discord_bot.py` is a Discord bot that answers `!scan` (whole watchlist) or `!scan TSLA BTC-USD`. See **SETUP_SERVER.md** for creating the bot and hosting it free.
