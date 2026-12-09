@@ -35,6 +35,7 @@ import json
 import logging
 import math
 import os
+import random
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -149,8 +150,34 @@ def simulate(side: str, lv: dict, future: pd.DataFrame, plan: dict) -> dict | No
             "hit_tp3": hit[2] if len(hit) > 2 else False}
 
 
+def random_baseline(sym: str, side: str, bars: pd.DataFrame, cfg: dict, start, rng: random.Random) -> dict:
+    """Same symbol, same side, same stop/target rules, but entered on a random day with no signal.
+
+    If the real alerts do no better than this, the signal itself adds no edge.
+    """
+    days = [i for i in range(len(bars) - 12) if bars.index[i] >= start]
+    if not days:
+        return {}
+    i = rng.choice(days)
+    t = bars.index[i]
+    window = bars.loc[t - pd.DateOffset(years=1): t]
+    a = float(bot.atr(window, cfg.get("atr_period", 14)).iloc[-1])
+    lv = bot.trade_levels(side, float(window["Close"].iloc[-1]), a, cfg, bot.net_daily_move(window["Close"]))
+    future = bars.iloc[i + 1:]
+    out = {}
+    for name in ("tp1", "thirds"):
+        res = simulate(side, lv, future, PLANS[name])
+        if res is None:
+            return {}
+        cost_r = COST_PCT["Crypto" if sym.endswith("-USD") else "Stock"] / 100 * float(future["Open"].iloc[0]) / abs(lv["entry"] - lv["stop"])
+        out[f"random_{name}_r"] = res["r"] - cost_r
+    out["random_slow_mover"] = lv["low_reward"]
+    return out
+
+
 def backtest_symbol(args) -> list[dict]:
     sym, asset, bars, cfg, start = args
+    rng = random.Random(sym)  # repeatable
     trades = []
     idx = bars.index
     for i in range(len(bars) - 1):
@@ -183,6 +210,7 @@ def backtest_symbol(args) -> list[dict]:
                 if name == "tp3":  # TP3-only run never exits early on a target, so it shows how far price got
                     row.update(reached_tp1=res["hit_tp1"], reached_tp2=res["hit_tp2"], reached_tp3=res["hit_tp3"])
             if ok:
+                row.update(random_baseline(sym, sig["side"], bars, cfg, start, rng))
                 row["exit_date"] = future.index[min(row["thirds_days"], len(future)) - 1].date().isoformat()
                 trades.append(row)
     return trades
@@ -242,6 +270,14 @@ def build_summary(df: pd.DataFrame, meta: dict) -> dict:
         p: {"gross": round(float(shown[f"{p}_r_gross"].mean()), 3), "net": round(float(shown[f"{p}_r"].mean()), 3)}
         for p in PLANS
     }
+    if "random_tp1_r" in shown:
+        base = shown.dropna(subset=["random_tp1_r"])
+        out["random_entry_baseline"] = {
+            g: {"alerts_tp1": round(float(x["tp1_r"].mean()), 3), "random_tp1": round(float(x["random_tp1_r"].mean()), 3),
+                "alerts_thirds": round(float(x["thirds_r"].mean()), 3), "random_thirds": round(float(x["random_thirds_r"].mean()), 3),
+                "alerts_win": round(float((x["tp1_r"] > 0).mean() * 100), 1), "random_win": round(float((x["random_tp1_r"] > 0).mean() * 100), 1)}
+            for g, x in [("All", base)] + [(f"{a} / {sd}", x) for (a, sd), x in base.groupby(["asset", "side"])]
+        }
     out["median_risk_pct"] = {a: round(float(g["risk_pct"].median()), 2) for a, g in shown.groupby("asset")}
     return out
 
@@ -272,6 +308,7 @@ def report(summary: dict) -> str:
     for a, v in summary["tp_reach_by_asset"].items():
         lines.append(f"{a}: {v}")
     lines += ["", f"Gross vs net expectancy: {summary['gross_vs_net_expectancy']}",
+              f"Random-entry baseline (same symbol, side and levels, random day): {json.dumps(summary.get('random_entry_baseline'), indent=1)}",
               f"Median stop distance (% of price): {summary['median_risk_pct']}"]
     return "\n".join(lines)
 

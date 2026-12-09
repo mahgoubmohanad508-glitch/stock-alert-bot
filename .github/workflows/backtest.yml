@@ -29,6 +29,12 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Run backtest
         run: python backtest.py --years "${{ github.event.inputs.years || '2' }}" --out backtest_results
+      - name: Print trades (compressed) to the log for offline analysis
+        run: |
+          echo "TRADES_GZ_B64_BEGIN"
+          gzip -9c backtest_results/trades.csv | base64 -w 0
+          echo
+          echo "TRADES_GZ_B64_END"
       - uses: actions/upload-artifact@v4
         with:
           name: backtest-results
