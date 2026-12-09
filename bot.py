@@ -57,7 +57,30 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return 100 - 100 / (1 + rs)
 
 
-def evaluate(close: pd.Series, cfg: dict) -> list[dict]:
+def atr(bars: pd.DataFrame, period: int = 14) -> pd.Series:
+    """Wilder's Average True Range: the typical daily move, used to size stops and targets."""
+    prev = bars["Close"].shift()
+    tr = pd.concat([bars["High"] - bars["Low"], (bars["High"] - prev).abs(), (bars["Low"] - prev).abs()], axis=1).max(axis=1)
+    return tr.ewm(alpha=1 / period, adjust=False).mean()
+
+
+def trade_levels(side: str, entry: float, atr_value: float, cfg: dict) -> dict:
+    """Entry, stop-loss and take-profit levels sized by ATR.
+
+    Stop = entry -/+ atr_stop_mult x ATR. Targets are multiples (R) of that risk,
+    so TP1 = 1R, TP2 = 2R, TP3 = 3R by default. SELL levels are mirrored (short setup).
+    """
+    risk = cfg.get("atr_stop_mult", 1.5) * atr_value
+    d = 1 if side == "BUY" else -1
+    return {
+        "entry": entry,
+        "stop": entry - d * risk,
+        "targets": [entry + d * r * risk for r in cfg.get("take_profit_r", [1, 2, 3])],
+        "atr": atr_value,
+    }
+
+
+def evaluate(close: pd.Series, cfg: dict, bars: pd.DataFrame | None = None) -> list[dict]:
     """Return the signals that fired on the latest bar of `close`."""
     if len(close) < max(cfg["ema_slow"], cfg["rsi_period"]) + 2:
         return []
@@ -84,8 +107,13 @@ def evaluate(close: pd.Series, cfg: dict) -> list[dict]:
         elif r0 > hi >= r1:
             signals.append({"side": "SELL", "reason": f"RSI fell below {hi} (was overbought)"})
 
+    if bars is not None and {"High", "Low", "Close"} <= set(bars.columns):
+        atr_value = float(atr(bars.loc[: close.index[-1]], cfg.get("atr_period", 14)).iloc[-1])
+    else:  # fall back to close-to-close moves
+        atr_value = float(close.diff().abs().ewm(alpha=1 / cfg.get("atr_period", 14), adjust=False).mean().iloc[-1])
     for s in signals:
         s.update(price=float(close.iloc[-1]), rsi=float(r1), bar_time=close.index[-1].isoformat())
+        s["levels"] = trade_levels(s["side"], s["price"], atr_value, cfg)
     return signals
 
 
@@ -114,6 +142,12 @@ def bar_is_closed(bar_start: pd.Timestamp, interval: str, is_stock: bool, now: p
 
 
 def fetch_closes(symbol: str, cfg: dict, is_stock: bool = True) -> pd.Series | None:
+    bars = fetch_bars(symbol, cfg, is_stock)
+    return None if bars is None else bars["Close"]
+
+
+def fetch_bars(symbol: str, cfg: dict, is_stock: bool = True) -> pd.DataFrame | None:
+    """Daily (or configured) OHLC bars, trimmed to closed candles."""
     try:
         df = yf.Ticker(symbol).history(period=cfg["lookback"], interval=cfg["interval"], auto_adjust=True)
     except Exception as e:  # network errors, delisted tickers, Yahoo hiccups
@@ -122,7 +156,7 @@ def fetch_closes(symbol: str, cfg: dict, is_stock: bool = True) -> pd.Series | N
     if df is None or df.empty or "Close" not in df:
         log.warning("%s: no data returned", symbol)
         return None
-    close = df["Close"].dropna()
+    close = df[["High", "Low", "Close"]].dropna()
     if cfg.get("use_closed_bars_only", True) and len(close) > 1:
         now = pd.Timestamp.now(tz="UTC")
         if not bar_is_closed(close.index[-1], cfg["interval"], is_stock, now):
@@ -144,20 +178,40 @@ def post_to_discord(webhook_url: str, payload: dict) -> None:
     log.error("Discord rate limit: gave up after retries")
 
 
+def fmt_price(p: float) -> str:
+    if abs(p) >= 1:
+        return f"{p:,.2f}"
+    return f"{p:.6f}".rstrip("0").rstrip(".")
+
+
+def pct(a: float, b: float) -> str:
+    return f"{(b - a) / a * 100:+.1f}%"
+
+
+def levels_text(lv: dict) -> str:
+    """Entry / TP / SL block used by both the alerts and !scan."""
+    e = lv["entry"]
+    lines = [f"**Entry:** {fmt_price(e)}"]
+    lines += [f"**TP{i}:** {fmt_price(t)} ({pct(e, t)})" for i, t in enumerate(lv["targets"], 1)]
+    lines.append(f"**Stop-loss:** {fmt_price(lv['stop'])} ({pct(e, lv['stop'])})")
+    return "\n".join(lines)
+
+
 def build_embed(symbol: str, asset: str, sig: dict, cfg: dict) -> dict:
     buy = sig["side"] == "BUY"
+    lv = sig["levels"]
     return {
         "embeds": [{
             "title": f"{'🟢' if buy else '🔴'} {sig['side']} {symbol}",
-            "description": sig["reason"],
+            "description": f"{sig['reason']}\n\n{levels_text(lv)}",
             "color": 0x2ECC71 if buy else 0xE74C3C,
             "fields": [
-                {"name": "Price", "value": f"{sig['price']:,.4f}".rstrip("0").rstrip("."), "inline": True},
+                {"name": "ATR (daily range)", "value": fmt_price(lv["atr"]), "inline": True},
                 {"name": "RSI", "value": f"{sig['rsi']:.1f}", "inline": True},
                 {"name": "Type", "value": asset, "inline": True},
                 {"name": "Timeframe", "value": cfg["interval"], "inline": True},
             ],
-            "footer": {"text": "Indicator signal only. Not financial advice."},
+            "footer": {"text": "Levels: stop = 1.5x ATR, targets = 1R/2R/3R. Not financial advice."},
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }]
     }
@@ -186,10 +240,10 @@ def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
     watch = [(s, "Stock") for s in cfg.get("stocks", [])] + [(s, "Crypto") for s in cfg.get("crypto", [])]
 
     for symbol, asset in watch:
-        close = fetch_closes(symbol, cfg, is_stock=(asset == "Stock"))
-        if close is None:
+        bars = fetch_bars(symbol, cfg, is_stock=(asset == "Stock"))
+        if bars is None:
             continue
-        for sig in evaluate(close, cfg):
+        for sig in evaluate(bars["Close"], cfg, bars):
             key = f"{symbol}|{sig['side']}|{sig['reason']}"
             if state.get(key) == sig["bar_time"]:
                 continue  # already alerted on this bar

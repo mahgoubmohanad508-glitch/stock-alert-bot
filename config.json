@@ -19,5 +19,12 @@
   "rsi_period": 14,
   "rsi_oversold": 30,
   "rsi_overbought": 70,
-  "use_closed_bars_only": true
+  "use_closed_bars_only": true,
+  "atr_period": 14,
+  "atr_stop_mult": 1.5,
+  "take_profit_r": [
+    1,
+    2,
+    3
+  ]
 }

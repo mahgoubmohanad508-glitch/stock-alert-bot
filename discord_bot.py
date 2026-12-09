@@ -30,7 +30,8 @@ MAX_SYMBOLS = 25
 
 def scan_symbol(symbol: str, cfg: dict) -> dict:
     is_stock = not symbol.upper().endswith(("-USD", "-USDT", "-EUR"))
-    close = core.fetch_closes(symbol, cfg, is_stock=is_stock)
+    bars = core.fetch_bars(symbol, cfg, is_stock=is_stock)
+    close = None if bars is None else bars["Close"]
     if close is None or len(close) < cfg["ema_slow"] + 2:
         return {"symbol": symbol, "error": "no data"}
     fast = core.ema(close, cfg["ema_fast"]).iloc[-1]
@@ -41,17 +42,22 @@ def scan_symbol(symbol: str, cfg: dict) -> dict:
         "price": float(close.iloc[-1]),
         "rsi": float(r),
         "trend": "up" if fast > slow else "down",
-        "signals": core.evaluate(close, cfg),
+        "signals": core.evaluate(close, cfg, bars),
     }
 
 
 def format_line(res: dict) -> str:
     if "error" in res:
         return f"⚪ **{res['symbol']}**: no data (check the symbol)"
-    sig = " ".join(f"{'🟢' if s['side'] == 'BUY' else '🔴'} **{s['side']}** ({s['reason']})" for s in res["signals"])
     trend = "📈" if res["trend"] == "up" else "📉"
-    price = f"{res['price']:,.4f}".rstrip("0").rstrip(".")
-    return f"{trend} **{res['symbol']}** {price} · RSI {res['rsi']:.0f}" + (f"\n  {sig}" if sig else "")
+    line = f"{trend} **{res['symbol']}** {core.fmt_price(res['price'])} · RSI {res['rsi']:.0f}"
+    for s in res["signals"]:
+        lv = s["levels"]
+        e = lv["entry"]
+        tps = " / ".join(core.fmt_price(t) for t in lv["targets"])
+        line += (f"\n  {'🟢' if s['side'] == 'BUY' else '🔴'} **{s['side']}** ({s['reason']})"
+                 f"\n  Entry {core.fmt_price(e)} · TP {tps} · SL {core.fmt_price(lv['stop'])}")
+    return line
 
 
 def main() -> None:
@@ -87,7 +93,7 @@ def main() -> None:
             description="\n".join(format_line(r) for r in results)[:4000],
             color=0x3498DB,
         )
-        embed.set_footer(text="📈/📉 = EMA trend. Indicator signals only. Not financial advice.")
+        embed.set_footer(text="📈/📉 = EMA trend. SL = 1.5x ATR, TP = 1R/2R/3R. Not financial advice.")
         await ctx.reply(embed=embed, mention_author=False)
 
     @client.command(name="help")
