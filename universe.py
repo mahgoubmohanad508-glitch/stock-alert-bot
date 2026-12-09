@@ -28,6 +28,11 @@ STABLECOINS = {
     "USDT", "USDC", "DAI", "FDUSD", "TUSD", "USDE", "USDS", "PYUSD", "USDD", "BUSD", "FRAX",
     "USD1", "RLUSD", "USDX", "GUSD", "LUSD", "USDP", "EURC", "USD0", "USDTB", "BFUSD", "SUSDE",
 }
+# Pegged / tokenized assets and thin exchange tokens: they barely move, so signals are meaningless.
+NOT_WORTH_SCANNING = {
+    "USDG", "USDY", "USYC", "BUIDL", "OUSD", "USDF", "EURSAFO", "U", "XAUT", "PAXG", "LEO", "OKB", "HTX", "WBT",
+    "USDL", "USDB", "USTB", "OUSG", "BENJI", "SYRUPUSDC", "XSGD", "EURS",
+}
 WRAPPED_OR_STAKED = {"WBTC", "WETH", "STETH", "WSTETH", "WEETH", "CBBTC", "RETH", "BTCB", "WBETH", "LBTC", "SOLVBTC", "JITOSOL", "MSOL", "BNSOL"}
 CRYPTO_FALLBACK = [
     "BTC", "ETH", "XRP", "BNB", "SOL", "DOGE", "ADA", "TRX", "LINK", "AVAX", "XLM", "HBAR", "SHIB",
@@ -61,8 +66,18 @@ def top_crypto(n: int = 50) -> list[str]:
     try:
         resp = requests.get(COINGECKO_URL, params={"vs_currency": "usd", "order": "market_cap_desc", "per_page": 150, "page": 1}, timeout=20)
         resp.raise_for_status()
-        coins = [c["symbol"].upper() for c in resp.json()]
-        coins = [c for c in dict.fromkeys(coins) if c not in STABLECOINS and c not in WRAPPED_OR_STAKED and c.isalnum()]
+        skip = STABLECOINS | WRAPPED_OR_STAKED | NOT_WORTH_SCANNING
+        coins = []
+        for c in resp.json():
+            sym = c["symbol"].upper()
+            price = c.get("current_price") or 0
+            name = (c.get("name") or "").lower()
+            if sym in skip or not sym.isalnum():
+                continue
+            if 0.97 <= price <= 1.03 or "usd" in name or "dollar" in name or "treasury" in name or "gold" in name:
+                continue  # catches new stablecoins / tokenized funds by price or name
+            coins.append(sym)
+        coins = list(dict.fromkeys(coins))
         symbols = [f"{c}-USD" for c in coins]
         HERE.mkdir(exist_ok=True)
         CRYPTO_CACHE.write_text(json.dumps({"ts": time.time(), "symbols": symbols}))
