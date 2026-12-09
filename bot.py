@@ -196,6 +196,7 @@ def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
             log.info("%s %s @ %.4f (%s)", sig["side"], symbol, sig["price"], sig["reason"])
             if dry_run or not webhook_url:
                 print(json.dumps(build_embed(symbol, asset, sig, cfg), indent=2))
+                continue  # not posted, so don't mark it as sent
             else:
                 try:
                     post_to_discord(webhook_url, build_embed(symbol, asset, sig, cfg))
