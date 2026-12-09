@@ -1,0 +1,23 @@
+{
+  "stocks": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "SPY"
+  ],
+  "crypto": [
+    "BTC-USD",
+    "ETH-USD",
+    "SOL-USD"
+  ],
+  "interval": "1d",
+  "lookback": "1y",
+  "check_every_minutes": 240,
+  "strategy": "both",
+  "ema_fast": 9,
+  "ema_slow": 21,
+  "rsi_period": 14,
+  "rsi_oversold": 30,
+  "rsi_overbought": 70,
+  "use_closed_bars_only": true
+}

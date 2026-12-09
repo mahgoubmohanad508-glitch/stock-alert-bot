@@ -1,0 +1,40 @@
+name: Stock & crypto alerts
+
+on:
+  schedule:
+    # Times are UTC. GitHub may start scheduled runs a few minutes late.
+    - cron: "30 21 * * 1-5"   # after the US stock close (4:30pm EST / 5:30pm EDT), weekdays
+    - cron: "30 0 * * *"      # after the daily crypto candle closes (00:00 UTC), every day
+  workflow_dispatch: {}       # lets you run it by hand from the Actions tab
+
+permissions:
+  contents: write             # needed to save state.json (prevents duplicate alerts)
+
+concurrency:
+  group: alerts
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Check signals and post alerts
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python bot.py --once
+      - name: Save state
+        run: |
+          if [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "alert-bot"
+            git config user.email "alert-bot@users.noreply.github.com"
+            git add state.json
+            git commit -m "Update alert state [skip ci]"
+            git push
+          fi

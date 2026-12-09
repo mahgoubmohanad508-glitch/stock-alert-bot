@@ -1,0 +1,53 @@
+# Discord stock & crypto alert bot
+
+Posts BUY / SELL alerts to a Discord channel when simple technical signals fire.
+
+> **Not financial advice.** These are mechanical indicator signals. They are wrong often. Do your own research.
+
+## How it works
+- **Data:** Yahoo Finance via `yfinance` (free, no API key). Stocks use normal tickers (`AAPL`), crypto uses `BTC-USD` style symbols.
+- **Signals** (`strategy` in `config.json`):
+  - `ema_cross`: BUY when EMA 9 crosses above EMA 21, SELL when it crosses below (skipped if RSI is already at an extreme).
+  - `rsi`: BUY when RSI(14) climbs back above 30, SELL when it drops back below 70.
+  - `both` (default): either one.
+- **Delivery:** a Discord **webhook**, so there is no bot token and no bot account to manage.
+- **No duplicates:** `state.json` remembers what was already sent for each bar.
+
+## Setup
+1. Install Python 3.10+, then in this folder:
+   ```
+   python -m venv .venv
+   .venv\Scripts\activate        # Windows
+   source .venv/bin/activate     # macOS / Linux
+   pip install -r requirements.txt
+   ```
+2. In Discord: **Server Settings → Integrations → Webhooks → New Webhook**, pick the channel, **Copy Webhook URL**.
+3. Copy `.env.example` to `.env` and paste the URL after `DISCORD_WEBHOOK_URL=`. Keep this file private.
+4. `python bot.py --test` sends a test message to the channel.
+5. `python bot.py --dry-run --once` prints any current signals without posting.
+6. `python bot.py` runs forever, checking every `check_every_minutes`.
+
+## Config (`config.json`)
+| Key | Meaning |
+|---|---|
+| `stocks`, `crypto` | Symbols to watch |
+| `interval` | Candle size: `15m`, `1h`, `1d`, … |
+| `lookback` | History to download (`60d` max for intraday on Yahoo) |
+| `check_every_minutes` | How often to check |
+| `strategy` | `ema_cross`, `rsi`, or `both` |
+| `ema_fast`, `ema_slow`, `rsi_*` | Indicator settings |
+| `use_closed_bars_only` | Ignore the still-forming candle (fewer false alerts) |
+
+## Timeframe
+Set up for **swing trading (2 to 10 day holds)**: daily candles, one year of history. A stock's daily candle counts as closed after 4:15pm New York time; a crypto daily candle closes at 00:00 UTC. Signals only fire on closed candles, so each alert is final for that day.
+
+## Run it free, always on: GitHub Actions
+GitHub runs the bot on a schedule for you, no server or PC needed.
+1. Create a **private** repo on GitHub and upload everything in this folder (including the hidden `.github` folder and `state.json`, but **not** `.env`).
+2. In the repo: **Settings → Secrets and variables → Actions → New repository secret**. Name it `DISCORD_WEBHOOK_URL` and paste your webhook URL.
+3. Go to the **Actions** tab, enable workflows if asked, open **Stock & crypto alerts** and click **Run workflow** to test it.
+
+It then runs by itself after the US stock close (weekdays) and after the crypto daily close (every day). Each run takes about a minute, well inside the free 2,000 minutes a month for private repos. `state.json` is committed back after each run so you never get the same alert twice.
+
+## Or run it on your PC
+`python bot.py` checks every `check_every_minutes` (4 hours by default) while the PC is on.
