@@ -214,6 +214,21 @@ def post_to_discord(webhook_url: str, payload: dict) -> None:
     log.error("Discord rate limit: gave up after retries")
 
 
+_NAMES: dict | None = None
+
+
+def display_name(symbol: str) -> str:
+    """How a symbol is shown in Discord: 'FDX (FedEx)' for stocks, 'AVAX' for crypto."""
+    global _NAMES
+    if symbol.upper().endswith("-USD"):
+        return symbol[:-4]
+    if _NAMES is None:
+        p = HERE / "universe" / "sp500_names.json"
+        _NAMES = json.loads(p.read_text()) if p.exists() else {}
+    name = _NAMES.get(symbol)
+    return f"{symbol} ({name})" if name else symbol
+
+
 def fmt_price(p: float) -> str:
     if abs(p) >= 1:
         return f"{p:,.2f}"
@@ -246,7 +261,7 @@ def build_embed(symbol: str, asset: str, sig: dict, cfg: dict) -> dict:
     lv = sig["levels"]
     return {
         "embeds": [{
-            "title": f"{'🟢' if buy else '🔴'} {sig['side']} {symbol}",
+            "title": f"{'🟢' if buy else '🔴'} {sig['side']} {display_name(symbol)}",
             "description": f"{sig['reason']}\n\n{levels_text(lv)}",
             "color": 0x2ECC71 if buy else 0xE74C3C,
             "fields": [
@@ -328,7 +343,7 @@ def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int
         for sym, asset, sig in hits[i:i + per_embed]:
             lv = sig["levels"]
             tps = " / ".join(f"{fmt_price(t)} ({fmt_days(n, lv['time_cap'])})" for t, n in zip(lv["targets"], lv["tp_days"]))
-            lines.append(f"{'🟢' if sig['side'] == 'BUY' else '🔴'} **{sig['side']} {sym}** · {sig['reason']}\n"
+            lines.append(f"{'🟢' if sig['side'] == 'BUY' else '🔴'} **{sig['side']} {display_name(sym)}** · {sig['reason']}\n"
                          f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d"
                          f" · R:R 1:{lv['best_r']:.1f}" + (" ⚠️ slow" if lv["low_reward"] else ""))
         embeds.append({

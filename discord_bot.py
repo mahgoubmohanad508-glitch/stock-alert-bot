@@ -50,9 +50,9 @@ def scan_symbol(symbol: str, cfg: dict) -> dict:
 
 def format_line(res: dict) -> str:
     if "error" in res:
-        return f"⚪ **{res['symbol']}**: no data (check the symbol)"
+        return f"⚪ **{core.display_name(res['symbol'])}**: no data (check the symbol)"
     trend = "📈" if res["trend"] == "up" else "📉"
-    line = f"{trend} **{res['symbol']}** {core.fmt_price(res['price'])} · RSI {res['rsi']:.0f}"
+    line = f"{trend} **{core.display_name(res['symbol'])}** {core.fmt_price(res['price'])} · RSI {res['rsi']:.0f}"
     for s in res["signals"]:
         lv = s["levels"]
         e = lv["entry"]
