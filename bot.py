@@ -75,25 +75,44 @@ def net_daily_move(close: pd.Series, lookback: int = 60) -> float:
 
 
 def trade_levels(side: str, entry: float, atr_value: float, cfg: dict, net_daily: float = 0.0) -> dict:
-    """Entry, stop-loss and take-profit levels sized by ATR.
+    """Entry, stop-loss and take-profit levels sized by ATR, fitted to the holding window.
 
-    Stop = entry -/+ atr_stop_mult x ATR. Targets are multiples (R) of that risk,
-    so TP1 = 1R, TP2 = 2R, TP3 = 3R by default. SELL levels are mirrored (short setup).
+    Stop = entry -/+ atr_stop_mult x ATR (the "risk", 1R). Targets start at 1R/2R/3R.
+    With fit_targets_to_hold (default on), any target this asset is unlikely to reach
+    within max_hold_days (based on its typical net daily move) is pulled in: the
+    reachable ones stay, the rest are spread out up to the furthest reachable price.
+    Fast movers keep wide targets; slow movers get tighter ones. SELL is mirrored.
     """
     risk = cfg.get("atr_stop_mult", 1.5) * atr_value
     d = 1 if side == "BUY" else -1
     rs = cfg.get("take_profit_r", [1, 2, 3])
     lo, hi = cfg.get("min_hold_days", 2), cfg.get("max_hold_days", 10)
     speed = net_daily if net_daily > 0 else atr_value / 2
-    days = [max(1, math.ceil(r * risk / speed)) for r in rs]
+    reach = speed * hi  # how far price typically travels in the holding window
+
+    dists = [r * risk for r in rs]
+    fitted = False
+    if cfg.get("fit_targets_to_hold", True) and dists[-1] > reach:
+        fitted = True
+        keep = [x for x in dists if x <= reach]
+        base = keep[-1] if keep else 0.0
+        extra = len(dists) - len(keep)
+        dists = keep + [base + (reach - base) * (i + 1) / extra for i in range(extra)]
+
+    days = [max(1, math.ceil(x / speed)) for x in dists]
+    best_r = dists[-1] / risk if risk else 0
     return {
         "entry": entry,
         "stop": entry - d * risk,
-        "targets": [entry + d * r * risk for r in rs],
+        "targets": [entry + d * x for x in dists],
+        "r_multiples": [x / risk if risk else 0 for x in dists],
         "atr": atr_value,
-        "tp_days": days,                       # estimated trading days to reach each target
+        "tp_days": days,                          # estimated trading days to reach each target
         "time_stop": max(lo, min(hi, days[-1])),  # exit by this day if no target/stop is hit
         "time_cap": hi,
+        "fitted": fitted,
+        "best_r": best_r,
+        "low_reward": best_r < cfg.get("min_reward_r", 1.0),  # best target pays less than the risk
     }
 
 
@@ -216,6 +235,9 @@ def levels_text(lv: dict) -> str:
     lines += [f"**TP{i}:** {fmt_price(t)} ({pct(e, t)}, {fmt_days(n, lv['time_cap'])})" for i, (t, n) in enumerate(zip(lv["targets"], lv["tp_days"]), 1)]
     lines.append(f"**Stop-loss:** {fmt_price(lv['stop'])} ({pct(e, lv['stop'])})")
     lines.append(f"**Hold:** up to {lv['time_stop']} trading days. Exit then if no TP or SL is hit.")
+    lines.append(f"**Reward:risk** up to 1:{lv['best_r']:.1f}" + (" (targets fitted to 10-day window)" if lv["fitted"] else ""))
+    if lv["low_reward"]:
+        lines.append("⚠️ Slow mover: the best realistic target pays less than the risk. Consider skipping.")
     return "\n".join(lines)
 
 
@@ -307,7 +329,8 @@ def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int
             lv = sig["levels"]
             tps = " / ".join(f"{fmt_price(t)} ({fmt_days(n, lv['time_cap'])})" for t, n in zip(lv["targets"], lv["tp_days"]))
             lines.append(f"{'🟢' if sig['side'] == 'BUY' else '🔴'} **{sig['side']} {sym}** · {sig['reason']}\n"
-                         f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d")
+                         f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d"
+                         f" · R:R 1:{lv['best_r']:.1f}" + (" ⚠️ slow" if lv["low_reward"] else ""))
         embeds.append({
             "title": title if i == 0 else f"{title} (cont.)",
             "description": "\n\n".join(lines)[:4000],
@@ -351,6 +374,8 @@ def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
         crypto = [s for s in crypto if s not in watch_crypto]
         hits = [(s, "Stock", g) for s, g in scan_symbols(stocks, cfg, True)] + \
                [(s, "Crypto", g) for s, g in scan_symbols(crypto, cfg, False)]
+        if ws.get("hide_slow_movers", True):
+            hits = [h for h in hits if not h[2]["levels"]["low_reward"]]
         new = [(s, a, g) for s, a, g in hits if state.get(f"{s}|{g['side']}|{g['reason']}") != g["bar_time"]]
         new = new[: ws.get("max_alerts", 40)]
         log.info("Wide scan: %d stocks + %d crypto, %d new signal(s)", len(stocks), len(crypto), len(new))

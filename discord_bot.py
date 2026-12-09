@@ -58,7 +58,8 @@ def format_line(res: dict) -> str:
         e = lv["entry"]
         tps = " / ".join(f"{core.fmt_price(t)} ({core.fmt_days(n, lv['time_cap'])})" for t, n in zip(lv["targets"], lv["tp_days"]))
         line += (f"\n  {'🟢' if s['side'] == 'BUY' else '🔴'} **{s['side']}** ({s['reason']})"
-                 f"\n  Entry {core.fmt_price(e)} · TP {tps} · SL {core.fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d")
+                 f"\n  Entry {core.fmt_price(e)} · TP {tps} · SL {core.fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d"
+                 f" · R:R 1:{lv['best_r']:.1f}" + (" ⚠️ slow" if lv["low_reward"] else ""))
     return line
 
 
@@ -111,8 +112,10 @@ def main() -> None:
         async with ctx.typing():
             hits = [(s, "Stock", g) for s, g in await asyncio.to_thread(core.scan_symbols, stocks, cfg, True)]
             hits += [(s, "Crypto", g) for s, g in await asyncio.to_thread(core.scan_symbols, crypto, cfg, False)]
+        if cfg.get("wide_scan", {}).get("hide_slow_movers", True):
+            hits = [h for h in hits if not h[2]["levels"]["low_reward"]]
         if not hits:
-            await ctx.reply("No signals on the latest daily candle.", mention_author=False)
+            await ctx.reply("No worthwhile signals on the latest daily candle.", mention_author=False)
             return
         hits.sort(key=lambda h: (h[2]["side"], h[0]))
         embeds = core.summary_embeds(f"Market scan: {len(hits)} signal(s)", hits)
