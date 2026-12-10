@@ -59,6 +59,15 @@ PLAN_NAMES = {
     "tp3": "All out at TP3",
     "thirds": "1/3 at each TP, stop to entry after TP1",
 }
+# Alternative stop/target settings, tested on the same alerts (exit plans tp1 and thirds)
+VARIANTS = {
+    "stop1": {"atr_stop_mult": 1.0},
+    "stop2": {"atr_stop_mult": 2.0},
+    "nofit": {"fit_targets_to_hold": False},
+    "stop2_nofit": {"atr_stop_mult": 2.0, "fit_targets_to_hold": False},
+    "hold5": {"max_hold_days": 5},
+    "hold15": {"max_hold_days": 15},
+}
 COST_PCT = {"Stock": 0.10, "Crypto": 0.30}  # estimated round-trip spread + commission, % of price
 
 
@@ -259,6 +268,15 @@ def backtest_symbol(args) -> list[dict]:
                 if name == "tp3":  # TP3-only run never exits early on a target, so it shows how far price got
                     row.update(reached_tp1=res["hit_tp1"], reached_tp2=res["hit_tp2"], reached_tp3=res["hit_tp3"])
             if ok:
+                nd = bot.net_daily_move(window["Close"])
+                for vname, over in VARIANTS.items():
+                    vlv = bot.trade_levels(sig["side"], lv["entry"], lv["atr"], {**cfg, **over}, nd)
+                    vcost = COST_PCT[asset] / 100 * row["entry_fill"] / abs(vlv["entry"] - vlv["stop"])
+                    for pname in ("tp1", "tp3", "thirds"):
+                        res = simulate(sig["side"], vlv, future, PLANS[pname])
+                        row[f"v_{vname}_{pname}_r"] = None if res is None else res["r"] - vcost
+                        if res is not None and pname == "thirds":
+                            row[f"v_{vname}_days"] = res["days"]
                 row.update(random_baseline(sym, sig["side"], bars, cfg, start, rng))
                 row["exit_date"] = future.index[min(row["thirds_days"], len(future)) - 1].date().isoformat()
                 trades.append(row)
