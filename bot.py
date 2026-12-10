@@ -113,6 +113,7 @@ def trade_levels(side: str, entry: float, atr_value: float, cfg: dict, net_daily
         "fitted": fitted,
         "best_r": best_r,
         "low_reward": best_r < cfg.get("min_reward_r", 1.0),  # best target pays less than the risk
+        "bounce_exit": cfg.get("show_bounce_exit", True),
     }
 
 
@@ -250,6 +251,10 @@ def levels_text(lv: dict) -> str:
     lines += [f"**TP{i}:** {fmt_price(t)} ({pct(e, t)}, {fmt_days(n, lv['time_cap'])})" for i, (t, n) in enumerate(zip(lv["targets"], lv["tp_days"]), 1)]
     lines.append(f"**Stop-loss:** {fmt_price(lv['stop'])} ({pct(e, lv['stop'])})")
     lines.append(f"**Hold:** up to {lv['time_stop']} trading days. Exit then if no TP or SL is hit.")
+    if lv.get("bounce_exit"):
+        side_word = "high" if lv["targets"][0] > lv["entry"] else "low"
+        above = "above" if side_word == "high" else "below"
+        lines.append(f"**Quick exit (backtested):** or sell at the close on the first day it closes {above} the previous day's {side_word}.")
     lines.append(f"**Reward:risk** up to 1:{lv['best_r']:.1f}" + (" (targets fitted to 10-day window)" if lv["fitted"] else ""))
     if lv["low_reward"]:
         lines.append("⚠️ Slow mover: the best realistic target pays less than the risk. Consider skipping.")

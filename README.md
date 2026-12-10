@@ -40,6 +40,7 @@ Posts BUY / SELL alerts to a Discord channel when simple technical signals fire.
 | `strategy` | `ema_cross`, `rsi`, or `both` |
 | `ema_fast`, `ema_slow`, `rsi_*` | Indicator settings |
 | `use_closed_bars_only` | Ignore the still-forming candle (fewer false alerts) |
+| `show_bounce_exit` | Add the backtested quick exit to each alert: sell at the close on the first day it closes above the previous day's high (5-year test: 70% wins, about 2.5 days held) |
 | `filters` | Quality filters from the backtest (see below). Set `"enabled": false` to get every alert again |
 
 ### Quality filters (`filters`)
