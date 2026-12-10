@@ -192,7 +192,7 @@ def fetch_bars(symbol: str, cfg: dict, is_stock: bool = True) -> pd.DataFrame | 
     if df is None or df.empty or "Close" not in df:
         log.warning("%s: no data returned", symbol)
         return None
-    close = df[["High", "Low", "Close"]].dropna()
+    close = df[[c for c in ("High", "Low", "Close", "Volume") if c in df]].dropna(subset=["High", "Low", "Close"])
     if cfg.get("use_closed_bars_only", True) and len(close) > 1:
         now = pd.Timestamp.now(tz="UTC")
         if not bar_is_closed(close.index[-1], cfg["interval"], is_stock, now):
@@ -294,7 +294,7 @@ def save_state(state: dict) -> None:
 # ---------------------------------------------------------------- main loop
 
 def _trim_closed(df: pd.DataFrame, cfg: dict, is_stock: bool) -> pd.DataFrame | None:
-    df = df[["High", "Low", "Close"]].dropna()
+    df = df[[c for c in ("High", "Low", "Close", "Volume") if c in df]].dropna(subset=["High", "Low", "Close"])
     if df.empty:
         return None
     if cfg.get("use_closed_bars_only", True) and len(df) > 1:
@@ -326,12 +326,55 @@ def fetch_many(symbols: list[str], cfg: dict, is_stock: bool, batch: int = 100) 
     return out
 
 
+def alert_kind(sig: dict, is_stock: bool) -> str:
+    """e.g. 'RSI BUY Stock' or 'MA SELL Crypto', as used by filters.allowed in config.json."""
+    rule = "RSI" if sig["reason"].startswith("RSI") else "MA"
+    return f"{rule} {sig['side']} {'Stock' if is_stock else 'Crypto'}"
+
+
+def passes_filters(sig: dict, bars: pd.DataFrame, cfg: dict, is_stock: bool) -> tuple[bool, str]:
+    """Quality filters found by backtest.py (5 years, S&P 500 + FxPro crypto).
+
+    Only RSI BUY alerts on stocks had a positive result after costs. Within those, the
+    better ones came when the stock was clearly below its 200-day average (a real dip),
+    volume was not spiking (no bad-news panic), and the stop was at least 3% away
+    (so spread and swap don't eat the profit). Each can be switched off in config.json.
+    """
+    f = cfg.get("filters", {})
+    if not f.get("enabled", False):
+        return True, ""
+    allowed = f.get("allowed")
+    if allowed and alert_kind(sig, is_stock) not in allowed:
+        return False, "alert type muted"
+    close = bars["Close"]
+    below = f.get("min_below_sma200_pct")
+    if below is not None and len(close) >= 200:
+        dist = (close.iloc[-1] / close.tail(200).mean() - 1) * 100
+        if dist > -below:
+            return False, f"only {dist:+.1f}% vs 200-day average"
+    max_vol = f.get("max_volume_ratio")
+    if max_vol and "Volume" in bars and len(bars) > 21:
+        avg = bars["Volume"].iloc[-21:-1].mean()
+        if avg > 0 and bars["Volume"].iloc[-1] / avg >= max_vol:
+            return False, "volume spike"
+    min_stop = f.get("min_stop_pct")
+    lv = sig["levels"]
+    if min_stop and abs(lv["entry"] - lv["stop"]) / lv["entry"] * 100 < min_stop:
+        return False, "stop too tight for costs"
+    return True, ""
+
+
 def scan_symbols(symbols: list[str], cfg: dict, is_stock: bool) -> list[tuple[str, dict]]:
-    """Return (symbol, signal) for every symbol whose latest closed candle fired a signal."""
+    """Return (symbol, signal) for every symbol whose latest closed candle fired a signal
+    that passes the quality filters in config.json."""
     hits = []
     for sym, bars in fetch_many(symbols, cfg, is_stock).items():
         for sig in evaluate(bars["Close"], cfg, bars):
-            hits.append((sym, sig))
+            ok, why = passes_filters(sig, bars, cfg, is_stock)
+            if ok:
+                hits.append((sym, sig))
+            else:
+                log.debug("%s %s filtered out: %s", sym, sig["side"], why)
     return hits
 
 

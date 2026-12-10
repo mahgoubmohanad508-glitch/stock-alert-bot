@@ -40,6 +40,17 @@ Posts BUY / SELL alerts to a Discord channel when simple technical signals fire.
 | `strategy` | `ema_cross`, `rsi`, or `both` |
 | `ema_fast`, `ema_slow`, `rsi_*` | Indicator settings |
 | `use_closed_bars_only` | Ignore the still-forming candle (fewer false alerts) |
+| `filters` | Quality filters from the backtest (see below). Set `"enabled": false` to get every alert again |
+
+### Quality filters (`filters`)
+A 5-year backtest (`python backtest.py`, or Actions > Backtest alert rules) showed that only
+RSI BUY alerts on stocks made money after spreads and swaps. The filters keep those, and only when:
+- `allowed`: alert types to post, e.g. `"RSI BUY Stock"`, `"MA SELL Crypto"`
+- `min_below_sma200_pct`: the stock is at least this % below its 200-day average (a real dip)
+- `max_volume_ratio`: today's volume is under this multiple of its 20-day average (no panic news)
+- `min_stop_pct`: the stop is at least this % from entry, so costs stay small next to the risk
+
+`!scan AAPL` (naming symbols) still shows raw signals for the symbols you ask about.
 
 ## Timeframe
 Set up for **swing trading (2 to 10 day holds)**: daily candles, one year of history. A stock's daily candle counts as closed after 4:15pm New York time; a crypto daily candle closes at 00:00 UTC. Signals only fire on closed candles, so each alert is final for that day.

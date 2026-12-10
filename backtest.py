@@ -69,6 +69,7 @@ VARIANTS = {
     "hold15": {"max_hold_days": 15},
 }
 COST_PCT = {"Stock": 0.10, "Crypto": 0.30}  # estimated round-trip spread + commission, % of price
+SWAP_PCT_PER_NIGHT = 0.022  # estimated FxPro overnight financing, % of price per calendar night held
 
 
 # ---------------------------------------------------------------- data
@@ -246,6 +247,8 @@ def backtest_symbol(args) -> list[dict]:
             if future.empty:
                 continue
             row["rsi"] = sig["rsi"]
+            row["bot_filter_pass"] = bot.passes_filters(sig, window, {**cfg, "filters": {**cfg.get("filters", {}), "enabled": True}},
+                                                        asset == "Stock")[0]
             row.update({k: float(v) for k, v in feat.iloc[i].items()})
             day = pd.Timestamp(t.date())
             row["market_dist_sma200"] = regime.get(day.date().isoformat())  # SPY (stocks) or BTC (crypto) vs its 200-day
@@ -262,7 +265,9 @@ def backtest_symbol(args) -> list[dict]:
                 if res is None:
                     ok = False; break
                 row[f"{name}_r_gross"] = res["r"]
-                row[f"{name}_r"] = res["r"] - cost_r
+                nights = res["days"] * (7 / 5 if asset == "Stock" else 1)  # trading days -> calendar nights
+                swap_r = SWAP_PCT_PER_NIGHT / 100 * nights * row["entry_fill"] / abs(lv["entry"] - lv["stop"])
+                row[f"{name}_r"] = res["r"] - cost_r - swap_r
                 row[f"{name}_outcome"] = res["outcome"]
                 row[f"{name}_days"] = res["days"]
                 if name == "tp3":  # TP3-only run never exits early on a target, so it shows how far price got
@@ -313,7 +318,7 @@ def group_table(df: pd.DataFrame, by: str | list[str], plan: str) -> dict:
 
 def build_summary(df: pd.DataFrame, meta: dict) -> dict:
     shown = df[~((df["slow_mover"]) & (~df["watchlist"]))]  # what actually reaches Discord
-    out = {"meta": meta, "plans": PLAN_NAMES, "all_alerts": {}, "hidden_slow_movers": {}}
+    out = {"meta": meta, "plans": PLAN_NAMES, "all_alerts": {}, "hidden_slow_movers": {}, "with_bot_filters": {}}
     for plan in PLANS:
         out["all_alerts"][plan] = {
             "overall": stats(shown, plan),
@@ -325,6 +330,7 @@ def build_summary(df: pd.DataFrame, meta: dict) -> dict:
             "by_rule_asset": group_table(shown, ["rule", "asset"], plan),
             "by_year": group_table(shown.assign(year=shown["date"].str[:4]), "year", plan),
         }
+        out["with_bot_filters"][plan] = stats(shown[shown["bot_filter_pass"]], plan)
         out["hidden_slow_movers"][plan] = stats(df[df["slow_mover"] & ~df["watchlist"]], plan)
     out["tp_reach_pct"] = {
         k: round(float(shown[f"reached_{k}"].mean() * 100), 1) for k in ("tp1", "tp2", "tp3")
@@ -360,7 +366,8 @@ def report(summary: dict) -> str:
     m = summary["meta"]
     lines = [f"# Backtest: {m['start']} to {m['end']}",
              f"{m['symbols']} symbols, {summary['all_alerts']['tp1']['overall']['trades']} alerts that would have "
-             f"reached Discord. Entry at next open, costs {COST_PCT} % round trip.", ""]
+             f"reached Discord before filters. Entry at next open, costs {COST_PCT} % round trip plus "
+             f"{SWAP_PCT_PER_NIGHT}% swap per night.", ""]
     head = "| Group | Trades | Win rate | Expectancy | Avg win / loss | Max DD | Avg days |\n|---|---|---|---|---|---|---|"
     for plan, name in PLAN_NAMES.items():
         a = summary["all_alerts"][plan]
@@ -369,6 +376,7 @@ def report(summary: dict) -> str:
             for g, s in a[key].items():
                 lines.append(fmt_row(g, s))
         lines.append(fmt_row("Hidden slow movers", summary["hidden_slow_movers"][plan]))
+        lines.append(fmt_row("**Only alerts passing config.json filters**", summary["with_bot_filters"][plan]))
         lines.append("")
     lines += ["## How often price reached each target (before the stop or the hold limit)",
               f"All: {summary['tp_reach_pct']}", ""]

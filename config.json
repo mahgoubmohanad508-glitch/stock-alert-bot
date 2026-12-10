@@ -64,5 +64,14 @@
     "BNB",
     "SUSHI",
     "THETA"
-  ]
+  ],
+  "filters": {
+    "enabled": true,
+    "allowed": [
+      "RSI BUY Stock"
+    ],
+    "min_below_sma200_pct": 2,
+    "max_volume_ratio": 1.4,
+    "min_stop_pct": 3
+  }
 }
