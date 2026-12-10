@@ -198,6 +198,42 @@ def simulate(side: str, lv: dict, future: pd.DataFrame, plan: dict) -> dict | No
             "hit_tp3": hit[2] if len(hit) > 2 else False}
 
 
+EXIT_RULES = ("ma5", "ma10", "rsi50", "tp1_or_ma5", "high_close")
+
+
+def simulate_exit_rule(side: str, lv: dict, future: pd.DataFrame, ind: pd.DataFrame, rule: str, cap: int) -> dict | None:
+    """Indicator-based exits: keep the alert's stop, but sell on a signal instead of a fixed TP.
+
+    ma5 / ma10  close back above the 5- / 10-day average (the bounce has happened)
+    rsi50       RSI(14) back above 50
+    tp1_or_ma5  whichever comes first: TP1 touched, or close above the 5-day average
+    high_close  close above the previous day's high
+    Exits on a signal happen at that day's close. Still open after `cap` days: exit at the close.
+    """
+    if len(future) < cap:
+        return None
+    d = 1 if side == "BUY" else -1
+    fill = float(future["Open"].iloc[0])
+    risk = abs(lv["entry"] - lv["stop"])
+    stop, tp1 = lv["stop"], lv["targets"][0]
+    for days in range(1, cap + 1):
+        bar = future.iloc[days - 1]
+        o, h, l, c = (float(bar[k]) for k in ("Open", "High", "Low", "Close"))
+        if d * (o - stop) <= 0:
+            return {"r": d * (o - fill) / risk, "days": days, "outcome": "stop"}
+        if d * ((l if d == 1 else h) - stop) <= 0:
+            return {"r": d * (stop - fill) / risk, "days": days, "outcome": "stop"}
+        if rule == "tp1_or_ma5" and d * ((h if d == 1 else l) - tp1) >= 0:
+            return {"r": d * (tp1 - fill) / risk, "days": days, "outcome": "target"}
+        x = ind.loc[future.index[days - 1]]
+        sig = {"ma5": d * (c - x["sma5"]) > 0, "ma10": d * (c - x["sma10"]) > 0,
+               "rsi50": d * (x["rsi"] - 50) > 0, "tp1_or_ma5": d * (c - x["sma5"]) > 0,
+               "high_close": d * (c - (x["prev_high"] if d == 1 else x["prev_low"])) > 0}[rule]
+        if sig:
+            return {"r": d * (c - fill) / risk, "days": days, "outcome": "signal"}
+    return {"r": d * (float(future["Close"].iloc[cap - 1]) - fill) / risk, "days": cap, "outcome": "time"}
+
+
 def random_baseline(sym: str, side: str, bars: pd.DataFrame, cfg: dict, start, rng: random.Random) -> dict:
     """Same symbol, same side, same stop/target rules, but entered on a random day with no signal.
 
@@ -226,6 +262,9 @@ def random_baseline(sym: str, side: str, bars: pd.DataFrame, cfg: dict, start, r
 def backtest_symbol(args) -> list[dict]:
     sym, asset, bars, cfg, start, regime, earn = args
     feat = features(bars)
+    ind = pd.DataFrame({"sma5": bars["Close"].rolling(5).mean(), "sma10": bars["Close"].rolling(10).mean(),
+                        "rsi": bot.rsi(bars["Close"], cfg.get("rsi_period", 14)),
+                        "prev_high": bars["High"].shift(), "prev_low": bars["Low"].shift()})
     earn_days = pd.DatetimeIndex(earn) if earn else None
     rng = random.Random(sym)  # repeatable
     trades = []
@@ -282,6 +321,36 @@ def backtest_symbol(args) -> list[dict]:
                         row[f"v_{vname}_{pname}_r"] = None if res is None else res["r"] - vcost
                         if res is not None and pname == "thirds":
                             row[f"v_{vname}_days"] = res["days"]
+                cap = int(cfg.get("max_hold_days", 10))
+                for rule in EXIT_RULES:
+                    res = simulate_exit_rule(sig["side"], lv, future, ind, rule, cap)
+                    if res is None:
+                        continue
+                    nights = res["days"] * (7 / 5 if asset == "Stock" else 1)
+                    swap_r = SWAP_PCT_PER_NIGHT / 100 * nights * row["entry_fill"] / abs(lv["entry"] - lv["stop"])
+                    row[f"x_{rule}_r"] = res["r"] - cost_r - swap_r
+                    row[f"x_{rule}_days"] = res["days"]
+                # wait-for-confirmation entry: first close above the alert close within 3 days, enter next open
+                d_ = 1 if sig["side"] == "BUY" else -1
+                for k in range(1, 4):
+                    if len(future) <= k:
+                        break
+                    ck = float(future["Close"].iloc[k - 1])
+                    if d_ * (ck - lv["stop"]) <= 0:
+                        break  # stopped before confirming: no trade
+                    if d_ * (ck - lv["entry"]) > 0:
+                        fut2 = future.iloc[k:]
+                        f2 = float(fut2["Open"].iloc[0]) if len(fut2) else None
+                        if f2 is None or d_ * (f2 - lv["targets"][0]) >= 0:
+                            break
+                        lv2 = {**lv, "time_stop": max(1, int(lv["time_stop"]) - k)}
+                        res = simulate(sig["side"], lv2, fut2, PLANS["tp1"])
+                        if res is not None:
+                            c2 = COST_PCT[asset] / 100 * f2 / abs(lv["entry"] - lv["stop"])
+                            sw2 = SWAP_PCT_PER_NIGHT / 100 * res["days"] * (7 / 5 if asset == "Stock" else 1) * f2 / abs(lv["entry"] - lv["stop"])
+                            row["confirm_tp1_r"] = res["r"] - c2 - sw2
+                            row["confirm_wait"] = k
+                        break
                 row.update(random_baseline(sym, sig["side"], bars, cfg, start, rng))
                 row["exit_date"] = future.index[min(row["thirds_days"], len(future)) - 1].date().isoformat()
                 trades.append(row)
