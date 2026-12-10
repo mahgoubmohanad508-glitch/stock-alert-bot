@@ -1,10 +1,11 @@
 name: Stock & crypto alerts
 
 on:
-  schedule:
-    # Times are UTC. GitHub may start scheduled runs a few minutes late.
-    - cron: "30 21 * * 1-5"   # after the US stock close (4:30pm EST / 5:30pm EDT), weekdays
-    - cron: "30 0 * * *"      # after the daily crypto candle closes (00:00 UTC), every day
+  # Stock and crypto alerts are paused: the bot now runs the forex clock strategy (fx_alerts.yml).
+  # To turn them back on, restore this schedule:
+  # schedule:
+  #   - cron: "30 21 * * 1-5"   # after the US stock close, weekdays
+  #   - cron: "30 0 * * *"      # after the daily crypto candle closes (00:00 UTC), every day
   workflow_dispatch: {}       # lets you run it by hand from the Actions tab
 
 permissions:

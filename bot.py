@@ -113,6 +113,7 @@ def trade_levels(side: str, entry: float, atr_value: float, cfg: dict, net_daily
         "fitted": fitted,
         "best_r": best_r,
         "low_reward": best_r < cfg.get("min_reward_r", 1.0),  # best target pays less than the risk
+        "bounce_exit": cfg.get("show_bounce_exit", True),
     }
 
 
@@ -192,7 +193,7 @@ def fetch_bars(symbol: str, cfg: dict, is_stock: bool = True) -> pd.DataFrame | 
     if df is None or df.empty or "Close" not in df:
         log.warning("%s: no data returned", symbol)
         return None
-    close = df[["High", "Low", "Close"]].dropna()
+    close = df[[c for c in ("High", "Low", "Close", "Volume") if c in df]].dropna(subset=["High", "Low", "Close"])
     if cfg.get("use_closed_bars_only", True) and len(close) > 1:
         now = pd.Timestamp.now(tz="UTC")
         if not bar_is_closed(close.index[-1], cfg["interval"], is_stock, now):
@@ -250,7 +251,15 @@ def levels_text(lv: dict) -> str:
     lines += [f"**TP{i}:** {fmt_price(t)} ({pct(e, t)}, {fmt_days(n, lv['time_cap'])})" for i, (t, n) in enumerate(zip(lv["targets"], lv["tp_days"]), 1)]
     lines.append(f"**Stop-loss:** {fmt_price(lv['stop'])} ({pct(e, lv['stop'])})")
     lines.append(f"**Hold:** up to {lv['time_stop']} trading days. Exit then if no TP or SL is hit.")
+    if lv.get("bounce_exit"):
+        side_word = "high" if lv["targets"][0] > lv["entry"] else "low"
+        above = "above" if side_word == "high" else "below"
+        lines.append(f"**Quick exit (backtested):** or sell at the close on the first day it closes {above} the previous day's {side_word}.")
     lines.append(f"**Reward:risk** up to 1:{lv['best_r']:.1f}" + (" (targets fitted to 10-day window)" if lv["fitted"] else ""))
+    if lv.get("strength") == "strong":
+        lines.append("⭐ **Strong setup:** the whole market is below its 200-day average. Backtest: these paid about 3x more. Use your full risk size.")
+    elif lv.get("strength") == "normal":
+        lines.append("**Normal setup:** market above its 200-day average. Consider half your usual risk.")
     if lv["low_reward"]:
         lines.append("⚠️ Slow mover: the best realistic target pays less than the risk. Consider skipping.")
     return "\n".join(lines)
@@ -294,7 +303,7 @@ def save_state(state: dict) -> None:
 # ---------------------------------------------------------------- main loop
 
 def _trim_closed(df: pd.DataFrame, cfg: dict, is_stock: bool) -> pd.DataFrame | None:
-    df = df[["High", "Low", "Close"]].dropna()
+    df = df[[c for c in ("High", "Low", "Close", "Volume") if c in df]].dropna(subset=["High", "Low", "Close"])
     if df.empty:
         return None
     if cfg.get("use_closed_bars_only", True) and len(df) > 1:
@@ -326,12 +335,60 @@ def fetch_many(symbols: list[str], cfg: dict, is_stock: bool, batch: int = 100) 
     return out
 
 
+def alert_kind(sig: dict, is_stock: bool) -> str:
+    """e.g. 'RSI BUY Stock' or 'MA SELL Crypto', as used by filters.allowed in config.json."""
+    rule = "RSI" if sig["reason"].startswith("RSI") else "MA"
+    return f"{rule} {sig['side']} {'Stock' if is_stock else 'Crypto'}"
+
+
+def passes_filters(sig: dict, bars: pd.DataFrame, cfg: dict, is_stock: bool) -> tuple[bool, str]:
+    """Quality filters found by backtest.py (5 years, S&P 500 + FxPro crypto).
+
+    Only RSI BUY alerts on stocks had a positive result after costs. Within those, the
+    better ones came when the stock was clearly below its 200-day average (a real dip),
+    volume was not spiking (no bad-news panic), and the stop was at least 3% away
+    (so spread and swap don't eat the profit). Each can be switched off in config.json.
+    """
+    f = cfg.get("filters", {})
+    if not f.get("enabled", False):
+        return True, ""
+    allowed = f.get("allowed")
+    if allowed and alert_kind(sig, is_stock) not in allowed:
+        return False, "alert type muted"
+    close = bars["Close"]
+    below = f.get("min_below_sma200_pct")
+    if below is not None and len(close) >= 200:
+        dist = (close.iloc[-1] / close.tail(200).mean() - 1) * 100
+        if dist > -below:
+            return False, f"only {dist:+.1f}% vs 200-day average"
+    max_vol = f.get("max_volume_ratio")
+    if max_vol and "Volume" in bars and len(bars) > 21:
+        avg = bars["Volume"].iloc[-21:-1].mean()
+        if avg > 0 and bars["Volume"].iloc[-1] / avg >= max_vol:
+            return False, "volume spike"
+    min_stop = f.get("min_stop_pct")
+    lv = sig["levels"]
+    if min_stop and abs(lv["entry"] - lv["stop"]) / lv["entry"] * 100 < min_stop:
+        return False, "stop too tight for costs"
+    return True, ""
+
+
+RAW_RSI_BUYS: set[str] = set()  # stocks with an RSI BUY on the latest candle, before filters (for the market-dip alert)
+
+
 def scan_symbols(symbols: list[str], cfg: dict, is_stock: bool) -> list[tuple[str, dict]]:
-    """Return (symbol, signal) for every symbol whose latest closed candle fired a signal."""
+    """Return (symbol, signal) for every symbol whose latest closed candle fired a signal
+    that passes the quality filters in config.json."""
     hits = []
     for sym, bars in fetch_many(symbols, cfg, is_stock).items():
         for sig in evaluate(bars["Close"], cfg, bars):
-            hits.append((sym, sig))
+            if is_stock and sig["side"] == "BUY" and sig["reason"].startswith("RSI"):
+                RAW_RSI_BUYS.add(sym)
+            ok, why = passes_filters(sig, bars, cfg, is_stock)
+            if ok:
+                hits.append((sym, sig))
+            else:
+                log.debug("%s %s filtered out: %s", sym, sig["side"], why)
     return hits
 
 
@@ -345,7 +402,11 @@ def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int
             tps = " / ".join(f"{fmt_price(t)} ({fmt_days(n, lv['time_cap'])})" for t, n in zip(lv["targets"], lv["tp_days"]))
             lines.append(f"{'🟢' if sig['side'] == 'BUY' else '🔴'} **{sig['side']} {display_name(sym)}** · {sig['reason']}\n"
                          f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d"
-                         f" · R:R 1:{lv['best_r']:.1f}" + (" ⚠️ slow" if lv["low_reward"] else ""))
+                         f" · R:R 1:{lv['best_r']:.1f}" + (" ⚠️ slow" if lv["low_reward"] else "")
+                         + (f" · Quick exit: close {'above prior high' if sig['side'] == 'BUY' else 'below prior low'}"
+                            if lv.get("bounce_exit") else "")
+                         + (" · ⭐ strong setup" if lv.get("strength") == "strong" else
+                            " · normal setup (half size)" if lv.get("strength") == "normal" else ""))
         embeds.append({
             "title": title if i == 0 else f"{title} (cont.)",
             "description": "\n\n".join(lines)[:4000],
@@ -353,6 +414,81 @@ def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int
             "footer": {"text": "SL = 1.5x ATR, TP = 1R/2R/3R, ~Nd = est. trading days. Not financial advice."},
         })
     return embeds
+
+
+_MARKET_WEAK: dict = {}
+
+
+def market_is_weak(cfg: dict) -> bool | None:
+    """True when SPY closes below its 200-day average. Cached per run."""
+    if "v" not in _MARKET_WEAK:
+        bars = fetch_bars("SPY", {**cfg, "lookback": "2y"}, is_stock=True)
+        c = None if bars is None else bars["Close"]
+        _MARKET_WEAK["v"] = None if c is None or len(c) < 200 else bool(c.iloc[-1] < c.tail(200).mean())
+    return _MARKET_WEAK["v"]
+
+
+def tag_setup_strength(hits: list, cfg: dict) -> None:
+    """Mark stock BUY alerts as strong (market weak) or normal, for position sizing.
+
+    5-year backtest: filtered RSI BUY alerts made +0.11R to +0.19R per trade when SPY was
+    below its 200-day average, against 0.00R to +0.05R when above. Risking 1.5x on strong
+    setups and 0.75x on normal ones lifted the simulated account from about +14% to +18%.
+    """
+    if not cfg.get("setup_strength", True):
+        return
+    weak = market_is_weak(cfg)
+    if weak is None:
+        return
+    for _, asset, sig in hits:
+        if asset == "Stock" and sig["side"] == "BUY":
+            sig["levels"]["strength"] = "strong" if weak else "normal"
+
+
+def market_dip_alert(cfg: dict, state: dict, webhook_url: str | None) -> int:
+    """Post one US500 BUY when at least `min_stocks` stocks gave an RSI BUY today.
+
+    index_dip.py (15 years, Dec 2011 to Dec 2026): with 40+ stocks, buying SPY at the next open
+    and holding 10 trading days (bot's ATR stop) averaged +0.29R per trade after costs,
+    about 4 signals a year. Random days averaged -0.01R.
+    """
+    md = cfg.get("market_dip", {})
+    n = len(RAW_RSI_BUYS)
+    RAW_RSI_BUYS.clear()
+    if not md.get("enabled", False) or n < md.get("min_stocks", 40):
+        return 0
+    bars = fetch_bars(md.get("symbol", "SPY"), cfg, is_stock=True)
+    if bars is None or len(bars) < 30:
+        return 0
+    key = "MARKET_DIP"
+    bar_time = bars.index[-1].isoformat()
+    if state.get(key) == bar_time:
+        return 0
+    hold = md.get("hold_days", 10)
+    a = float(atr(bars, cfg.get("atr_period", 14)).iloc[-1])
+    lv = trade_levels("BUY", float(bars["Close"].iloc[-1]), a, cfg, net_daily_move(bars["Close"]))
+    name = md.get("broker_name", "US500")
+    desc = (f"{n} S&P 500 stocks bounced from oversold (RSI back above {cfg['rsi_oversold']}) today: "
+            f"a market-wide dip.\n\n**Instrument:** {name} (tracks the S&P 500; levels below use SPY prices, "
+            f"so use the % moves on {name})\n**Entry:** next open\n"
+            f"**Stop-loss:** {fmt_price(lv['stop'])} ({pct(lv['entry'], lv['stop'])})\n"
+            f"**Plan:** hold {hold} trading days, then close. Exit early only if the stop is hit.\n\n"
+            f"Backtest (15 years): about 4 signals a year, +0.29R per trade on average, 46% winners. "
+            f"Profit comes from the big bounces, so stick to the plan.")
+    payload = {"embeds": [{"title": f"🟢 MARKET DIP: BUY {name}", "description": desc, "color": 0x2ECC71,
+                           "footer": {"text": "Not financial advice."},
+                           "timestamp": datetime.now(timezone.utc).isoformat()}]}
+    log.info("Market dip: %d RSI BUYs, posting %s alert", n, name)
+    if not webhook_url:
+        print(json.dumps(payload, indent=2))
+        return 0
+    try:
+        post_to_discord(webhook_url, payload)
+    except requests.RequestException as e:
+        log.error("Discord post failed for market dip: %s", e)
+        return 0
+    state[key] = bar_time
+    return 1
 
 
 def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
@@ -364,6 +500,7 @@ def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
     watch_stocks, watch_crypto = cfg.get("stocks", []), cfg.get("crypto", [])
     watch_hits = [(s, "Stock", g) for s, g in scan_symbols(watch_stocks, cfg, True)] + \
                  [(s, "Crypto", g) for s, g in scan_symbols(watch_crypto, cfg, False)]
+    tag_setup_strength(watch_hits, cfg)
     for symbol, asset, sig in watch_hits:
         key = f"{symbol}|{sig['side']}|{sig['reason']}"
         if state.get(key) == sig["bar_time"]:
@@ -393,6 +530,7 @@ def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
             hits = [h for h in hits if not h[2]["levels"]["low_reward"]]
         new = [(s, a, g) for s, a, g in hits if state.get(f"{s}|{g['side']}|{g['reason']}") != g["bar_time"]]
         new = new[: ws.get("max_alerts", 40)]
+        tag_setup_strength(new, cfg)
         log.info("Wide scan: %d stocks + %d crypto, %d new signal(s)", len(stocks), len(crypto), len(new))
         if new:
             embeds = summary_embeds(f"Market scan: {len(new)} new signal(s)", new)
@@ -407,6 +545,9 @@ def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
                     sent += len(new)
                 except requests.RequestException as e:
                     log.error("Discord post failed for market scan: %s", e)
+
+    # 3) Market-dip alert: many S&P 500 stocks bouncing from oversold on the same day -> US500 BUY.
+    sent += market_dip_alert(cfg, state, webhook_url if can_post else None)
 
     # Forget alerts older than 30 days so state.json stays small.
     cutoff = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=30)).isoformat()

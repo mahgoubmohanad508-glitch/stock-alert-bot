@@ -1,0 +1,38 @@
+name: Forex clock strategy backtest
+
+# Research only: downloads Dukascopy 5-minute bars and backtests the forex clock strategy.
+# Never touches the live bot, Discord or state.json.
+on:
+  workflow_dispatch: {}
+  push:
+    paths:
+      - research/fx_clock_backtest.py
+      - fx_clock.py
+      - .github/workflows/fx_backtest.yml
+
+permissions:
+  contents: read
+
+jobs:
+  fx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Download USDJPY and EURUSD 5-minute bars (Dukascopy, 2011-09 to now)
+        run: |
+          for p in usdjpy eurusd; do
+            npx -y dukascopy-node -i $p -from 2011-09-01 -to $(date -u +%F) -t m5 -f csv -dir data -fn ${p^^} -r 5 -bs 20 -bp 200 || exit 1
+          done
+          ls -la data; head -3 data/*.csv
+      - name: Backtest
+        run: python research/fx_clock_backtest.py data/USDJPY.csv data/EURUSD.csv
+      - name: Preview the Discord plan (dry run)
+        run: python fx_clock.py --dry-run

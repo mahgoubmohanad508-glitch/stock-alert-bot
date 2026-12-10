@@ -1,0 +1,77 @@
+name: Backtest alert rules
+
+# Replays the bot's exact signal rules over past daily candles and reports win rate,
+# average R, expectancy and drawdown. Read-only: it never posts to Discord or changes state.json.
+on:
+  workflow_dispatch:
+    inputs:
+      years:
+        description: "Years of history to test"
+        default: "2"
+  push:
+    paths:
+      - backtest.py
+      - index_dip.py
+      - .github/workflows/backtest.yml
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run backtest
+        run: python backtest.py --years "${{ github.event.inputs.years || '5' }}" --out backtest_results
+      - name: Print trades (compressed) to the log for offline analysis
+        run: |
+          echo "TRADES_GZ_B64_BEGIN"
+          gzip -9c backtest_results/trades.csv | base64 -w 0
+          echo
+          echo "TRADES_GZ_B64_END"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backtest-results
+          path: backtest_results/
+
+  index_dip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Index dip test (US500 on market-wide dips)
+        run: python index_dip.py --years 15
+
+  rsi_levels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        level: ["25", "35"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Backtest with RSI BUY level ${{ matrix.level }}
+        run: python backtest.py --years 5 --no-earnings --set rsi_oversold=${{ matrix.level }} --out out_${{ matrix.level }}
+      - name: Print trades (compressed)
+        run: |
+          echo "TRADES_GZ_B64_BEGIN"
+          gzip -9c out_${{ matrix.level }}/trades.csv | base64 -w 0
+          echo
+          echo "TRADES_GZ_B64_END"

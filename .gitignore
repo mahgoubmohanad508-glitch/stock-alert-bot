@@ -3,3 +3,4 @@ __pycache__/
 .venv/
 secrets.env
 universe/crypto_cache.json
+backtest_results/
