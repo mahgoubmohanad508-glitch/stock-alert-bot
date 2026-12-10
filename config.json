@@ -81,5 +81,6 @@
     "hold_days": 10,
     "symbol": "SPY",
     "broker_name": "US500"
-  }
+  },
+  "setup_strength": true
 }
