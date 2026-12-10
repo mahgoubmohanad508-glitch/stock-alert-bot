@@ -41,6 +41,7 @@ Posts BUY / SELL alerts to a Discord channel when simple technical signals fire.
 | `ema_fast`, `ema_slow`, `rsi_*` | Indicator settings |
 | `use_closed_bars_only` | Ignore the still-forming candle (fewer false alerts) |
 | `show_bounce_exit` | Add the backtested quick exit to each alert: sell at the close on the first day it closes above the previous day's high (5-year test: 70% wins, about 2.5 days held) |
+| `market_dip` | When at least `min_stocks` S&P 500 stocks give an RSI BUY on the same day, post one US500 BUY (hold `hold_days`). 15-year test: about 4 a year, +0.29R per trade (`index_dip.py`) |
 | `filters` | Quality filters from the backtest (see below). Set `"enabled": false` to get every alert again |
 
 ### Quality filters (`filters`)

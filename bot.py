@@ -369,12 +369,17 @@ def passes_filters(sig: dict, bars: pd.DataFrame, cfg: dict, is_stock: bool) -> 
     return True, ""
 
 
+RAW_RSI_BUYS: set[str] = set()  # stocks with an RSI BUY on the latest candle, before filters (for the market-dip alert)
+
+
 def scan_symbols(symbols: list[str], cfg: dict, is_stock: bool) -> list[tuple[str, dict]]:
     """Return (symbol, signal) for every symbol whose latest closed candle fired a signal
     that passes the quality filters in config.json."""
     hits = []
     for sym, bars in fetch_many(symbols, cfg, is_stock).items():
         for sig in evaluate(bars["Close"], cfg, bars):
+            if is_stock and sig["side"] == "BUY" and sig["reason"].startswith("RSI"):
+                RAW_RSI_BUYS.add(sym)
             ok, why = passes_filters(sig, bars, cfg, is_stock)
             if ok:
                 hits.append((sym, sig))
@@ -403,6 +408,52 @@ def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int
             "footer": {"text": "SL = 1.5x ATR, TP = 1R/2R/3R, ~Nd = est. trading days. Not financial advice."},
         })
     return embeds
+
+
+def market_dip_alert(cfg: dict, state: dict, webhook_url: str | None) -> int:
+    """Post one US500 BUY when at least `min_stocks` stocks gave an RSI BUY today.
+
+    index_dip.py (15 years, Dec 2011 to Dec 2026): with 40+ stocks, buying SPY at the next open
+    and holding 10 trading days (bot's ATR stop) averaged +0.29R per trade after costs,
+    about 4 signals a year. Random days averaged -0.01R.
+    """
+    md = cfg.get("market_dip", {})
+    n = len(RAW_RSI_BUYS)
+    RAW_RSI_BUYS.clear()
+    if not md.get("enabled", False) or n < md.get("min_stocks", 40):
+        return 0
+    bars = fetch_bars(md.get("symbol", "SPY"), cfg, is_stock=True)
+    if bars is None or len(bars) < 30:
+        return 0
+    key = "MARKET_DIP"
+    bar_time = bars.index[-1].isoformat()
+    if state.get(key) == bar_time:
+        return 0
+    hold = md.get("hold_days", 10)
+    a = float(atr(bars, cfg.get("atr_period", 14)).iloc[-1])
+    lv = trade_levels("BUY", float(bars["Close"].iloc[-1]), a, cfg, net_daily_move(bars["Close"]))
+    name = md.get("broker_name", "US500")
+    desc = (f"{n} S&P 500 stocks bounced from oversold (RSI back above {cfg['rsi_oversold']}) today: "
+            f"a market-wide dip.\n\n**Instrument:** {name} (tracks the S&P 500; levels below use SPY prices, "
+            f"so use the % moves on {name})\n**Entry:** next open\n"
+            f"**Stop-loss:** {fmt_price(lv['stop'])} ({pct(lv['entry'], lv['stop'])})\n"
+            f"**Plan:** hold {hold} trading days, then close. Exit early only if the stop is hit.\n\n"
+            f"Backtest (15 years): about 4 signals a year, +0.29R per trade on average, 46% winners. "
+            f"Profit comes from the big bounces, so stick to the plan.")
+    payload = {"embeds": [{"title": f"🟢 MARKET DIP: BUY {name}", "description": desc, "color": 0x2ECC71,
+                           "footer": {"text": "Not financial advice."},
+                           "timestamp": datetime.now(timezone.utc).isoformat()}]}
+    log.info("Market dip: %d RSI BUYs, posting %s alert", n, name)
+    if not webhook_url:
+        print(json.dumps(payload, indent=2))
+        return 0
+    try:
+        post_to_discord(webhook_url, payload)
+    except requests.RequestException as e:
+        log.error("Discord post failed for market dip: %s", e)
+        return 0
+    state[key] = bar_time
+    return 1
 
 
 def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
@@ -457,6 +508,9 @@ def run_once(cfg: dict, webhook_url: str | None, dry_run: bool) -> int:
                     sent += len(new)
                 except requests.RequestException as e:
                     log.error("Discord post failed for market scan: %s", e)
+
+    # 3) Market-dip alert: many S&P 500 stocks bouncing from oversold on the same day -> US500 BUY.
+    sent += market_dip_alert(cfg, state, webhook_url if can_post else None)
 
     # Forget alerts older than 30 days so state.json stays small.
     cutoff = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=30)).isoformat()

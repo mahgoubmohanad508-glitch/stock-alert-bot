@@ -74,5 +74,12 @@
     "max_volume_ratio": 1.4,
     "min_stop_pct": 3
   },
-  "show_bounce_exit": true
+  "show_bounce_exit": true,
+  "market_dip": {
+    "enabled": true,
+    "min_stocks": 40,
+    "hold_days": 10,
+    "symbol": "SPY",
+    "broker_name": "US500"
+  }
 }
