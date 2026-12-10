@@ -87,12 +87,50 @@ def download(symbols: list[str], years: float, batch: int = 100) -> dict[str, pd
                 sub = df[sym] if isinstance(df.columns, pd.MultiIndex) else df
             except KeyError:
                 continue
-            sub = sub[["Open", "High", "Low", "Close"]].dropna()
+            sub = sub[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Open", "High", "Low", "Close"])
             if len(sub) > 300:
                 out[sym] = sub
         log.info("downloaded %d/%d", min(i + batch, len(symbols)), len(symbols))
         time.sleep(1)
     return out
+
+
+def earnings_dates(symbols: list[str], workers: int = 8) -> dict[str, list[pd.Timestamp]]:
+    """Past and upcoming earnings dates per stock (best effort; Yahoo sometimes refuses)."""
+    import yfinance as yf
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(sym):
+        for attempt in range(2):
+            try:
+                df = yf.Ticker(sym).get_earnings_dates(limit=40)
+                if df is not None and len(df):
+                    return sym, sorted(pd.Timestamp(x).tz_localize(None).normalize() if pd.Timestamp(x).tzinfo is None
+                                       else pd.Timestamp(x).tz_convert("America/New_York").tz_localize(None).normalize()
+                                       for x in df.index)
+            except Exception:
+                time.sleep(2)
+        return sym, []
+
+    with ThreadPoolExecutor(workers) as ex:
+        out = dict(ex.map(one, symbols))
+    log.info("earnings dates found for %d/%d stocks", sum(bool(v) for v in out.values()), len(symbols))
+    return out
+
+
+def features(bars: pd.DataFrame) -> pd.DataFrame:
+    """Extra context per day, used to test filters. Only uses data up to that day."""
+    c = bars["Close"]
+    sma200, sma50 = c.rolling(200).mean(), c.rolling(50).mean()
+    vol = bars["Volume"] if "Volume" in bars else pd.Series(float("nan"), index=bars.index)
+    return pd.DataFrame({
+        "dist_sma200": c / sma200 - 1,
+        "dist_sma50": c / sma50 - 1,
+        "sma50_slope": sma50 / sma50.shift(10) - 1,
+        "sma200_slope": sma200 / sma200.shift(20) - 1,
+        "vol_ratio": vol / vol.shift(1).rolling(20).mean(),
+        "ret_20d": c / c.shift(20) - 1,
+    }, index=bars.index)
 
 
 # ---------------------------------------------------------------- simulation
@@ -176,7 +214,9 @@ def random_baseline(sym: str, side: str, bars: pd.DataFrame, cfg: dict, start, r
 
 
 def backtest_symbol(args) -> list[dict]:
-    sym, asset, bars, cfg, start = args
+    sym, asset, bars, cfg, start, regime, earn = args
+    feat = features(bars)
+    earn_days = pd.DatetimeIndex(earn) if earn else None
     rng = random.Random(sym)  # repeatable
     trades = []
     idx = bars.index
@@ -196,6 +236,15 @@ def backtest_symbol(args) -> list[dict]:
                    "risk_pct": abs(lv["entry"] - lv["stop"]) / lv["entry"] * 100}
             if future.empty:
                 continue
+            row["rsi"] = sig["rsi"]
+            row.update({k: float(v) for k, v in feat.iloc[i].items()})
+            day = pd.Timestamp(t.date())
+            row["market_dist_sma200"] = regime.get(day.date().isoformat())  # SPY (stocks) or BTC (crypto) vs its 200-day
+            if earn_days is not None and len(earn_days):
+                nxt = earn_days[earn_days > day]
+                prv = earn_days[earn_days <= day]
+                row["days_to_earnings"] = int(((nxt[0] - day).days)) if len(nxt) else None
+                row["days_since_earnings"] = int(((day - prv[-1]).days)) if len(prv) else None
             row["entry_fill"] = float(future["Open"].iloc[0])
             cost_r = COST_PCT[asset] / 100 * row["entry_fill"] / abs(lv["entry"] - lv["stop"])
             ok = True
@@ -320,6 +369,7 @@ def main() -> None:
     p.add_argument("--years", type=float, default=2.0, help="test period length (default 2)")
     p.add_argument("--symbols", nargs="*", help="only these symbols (crypto as BTC-USD)")
     p.add_argument("--out", default="backtest_results", help="output folder")
+    p.add_argument("--no-earnings", action="store_true", help="skip downloading earnings dates")
     p.add_argument("--workers", type=int, default=os.cpu_count() or 2)
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -333,6 +383,14 @@ def main() -> None:
         stocks, crypto = wide_universe(cfg)
         syms = list(dict.fromkeys(cfg.get("stocks", []) + stocks + cfg.get("crypto", []) + crypto))
     data = download(syms, args.years)
+    earn = {} if args.no_earnings else earnings_dates([s for s in data if not s.endswith("-USD")])
+
+    def regime_of(sym: str) -> dict:
+        if sym not in data:
+            return {}
+        f = features(data[sym])["dist_sma200"].dropna()
+        return {d.date().isoformat(): float(v) for d, v in f.items()}
+    regimes = {"Stock": regime_of("SPY"), "Crypto": regime_of("BTC-USD")}
     end = max(b.index[-1] for b in data.values())
     start = end - pd.DateOffset(years=args.years)
     log.info("backtesting %d symbols from %s to %s", len(data), start.date(), end.date())
@@ -341,7 +399,7 @@ def main() -> None:
     for s, b in data.items():
         asset = "Crypto" if s.endswith("-USD") else "Stock"
         tz_start = start.tz_convert(b.index.tz) if b.index.tz is not None and start.tzinfo else start
-        jobs.append((s, asset, b, cfg, tz_start))
+        jobs.append((s, asset, b, cfg, tz_start, regimes[asset], earn.get(s, [])))
     trades = []
     with ProcessPoolExecutor(max_workers=args.workers) as ex:
         for n, rows in enumerate(ex.map(backtest_symbol, jobs, chunksize=4), 1):

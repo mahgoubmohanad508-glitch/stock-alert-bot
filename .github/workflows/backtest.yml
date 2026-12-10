@@ -28,7 +28,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - name: Run backtest
-        run: python backtest.py --years "${{ github.event.inputs.years || '2' }}" --out backtest_results
+        run: python backtest.py --years "${{ github.event.inputs.years || '5' }}" --out backtest_results
       - name: Print trades (compressed) to the log for offline analysis
         run: |
           echo "TRADES_GZ_B64_BEGIN"
