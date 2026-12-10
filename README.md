@@ -4,6 +4,18 @@ Posts BUY / SELL alerts to a Discord channel when simple technical signals fire.
 
 > **Not financial advice.** These are mechanical indicator signals. They are wrong often. Do your own research.
 
+## Forex clock strategy (current mode)
+Every weekday evening (21:00 UTC) the "Forex clock plan" workflow posts the next day's trades to Discord:
+- **BUY USDJPY** 9:30 to 9:55 Tokyo and **SELL USDJPY** 9:55 to 10:30 Tokyo, on settlement days (5th, 10th, 15th, 20th, 25th, 30th, or the Friday before one that falls on a weekend)
+- **SELL EURUSD** 9:00 to 13:00 London, every weekday
+
+Each trade has a stop (0.5% for the yen trades, 1% for the euro trade), no take-profit, and closes at its time.
+A safety switch skips a trade while its recent paper results are negative. Set your balance,
+size and time zone in `config.json` under `fx_clock`. The independent backtest is
+`research/fx_clock_backtest.py` (workflow "Forex clock strategy backtest").
+
+The stock and crypto alerts below are paused (their schedule is commented out in `alerts.yml`).
+
 ## How it works
 - **Data:** Yahoo Finance via `yfinance` (free, no API key). Stocks use normal tickers (`AAPL`), crypto uses `BTC-USD` style symbols.
 - **Signals** (`strategy` in `config.json`):

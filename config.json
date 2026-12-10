@@ -82,5 +82,11 @@
     "symbol": "SPY",
     "broker_name": "US500"
   },
-  "setup_strength": true
+  "setup_strength": true,
+  "fx_clock": {
+    "enabled": true,
+    "size_times": 1.0,
+    "account_usd": 19,
+    "timezone": "Asia/Tbilisi"
+  }
 }
