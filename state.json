@@ -18,5 +18,8 @@
   "TSLA|SELL|EMA9 crossed below EMA21": "2026-12-09T00:00:00",
   "VST|BUY|EMA9 crossed above EMA21": "2026-12-09T00:00:00",
   "AVAX-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-08T00:00:00",
-  "WLD-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-08T00:00:00"
+  "WLD-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-08T00:00:00",
+  "AAPL|SELL|EMA9 crossed below EMA21": "2026-12-10T00:00:00",
+  "BTC-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-09T00:00:00",
+  "ETH-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-09T00:00:00"
 }
