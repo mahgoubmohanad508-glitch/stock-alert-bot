@@ -393,7 +393,9 @@ def summary_embeds(title: str, hits: list[tuple[str, str, dict]], per_embed: int
             tps = " / ".join(f"{fmt_price(t)} ({fmt_days(n, lv['time_cap'])})" for t, n in zip(lv["targets"], lv["tp_days"]))
             lines.append(f"{'🟢' if sig['side'] == 'BUY' else '🔴'} **{sig['side']} {display_name(sym)}** · {sig['reason']}\n"
                          f"Entry {fmt_price(lv['entry'])} · TP {tps} · SL {fmt_price(lv['stop'])} · Hold ≤{lv['time_stop']}d"
-                         f" · R:R 1:{lv['best_r']:.1f}" + (" ⚠️ slow" if lv["low_reward"] else ""))
+                         f" · R:R 1:{lv['best_r']:.1f}" + (" ⚠️ slow" if lv["low_reward"] else "")
+                         + (f" · Quick exit: close {'above prior high' if sig['side'] == 'BUY' else 'below prior low'}"
+                            if lv.get("bounce_exit") else ""))
         embeds.append({
             "title": title if i == 0 else f"{title} (cont.)",
             "description": "\n\n".join(lines)[:4000],
