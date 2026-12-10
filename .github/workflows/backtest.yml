@@ -53,3 +53,25 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Index dip test (US500 on market-wide dips)
         run: python index_dip.py --years 15
+
+  rsi_levels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        level: ["25", "35"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Backtest with RSI BUY level ${{ matrix.level }}
+        run: python backtest.py --years 5 --no-earnings --set rsi_oversold=${{ matrix.level }} --out out_${{ matrix.level }}
+      - name: Print trades (compressed)
+        run: |
+          echo "TRADES_GZ_B64_BEGIN"
+          gzip -9c out_${{ matrix.level }}/trades.csv | base64 -w 0
+          echo
+          echo "TRADES_GZ_B64_END"

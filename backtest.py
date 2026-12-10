@@ -464,6 +464,8 @@ def main() -> None:
     p.add_argument("--years", type=float, default=2.0, help="test period length (default 2)")
     p.add_argument("--symbols", nargs="*", help="only these symbols (crypto as BTC-USD)")
     p.add_argument("--out", default="backtest_results", help="output folder")
+    p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                   help="override a config.json value for this run, e.g. --set rsi_oversold=25")
     p.add_argument("--no-earnings", action="store_true", help="skip downloading earnings dates")
     p.add_argument("--workers", type=int, default=os.cpu_count() or 2)
     args = p.parse_args()
@@ -471,6 +473,10 @@ def main() -> None:
     logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
     cfg = json.loads(bot.CONFIG_PATH.read_text())
+    for kv in args.set:
+        k, v = kv.split("=", 1)
+        cfg[k] = json.loads(v)
+        log.info("override %s = %r", k, cfg[k])
     watch = set(cfg.get("stocks", [])) | set(cfg.get("crypto", []))
     if args.symbols:
         syms = args.symbols
