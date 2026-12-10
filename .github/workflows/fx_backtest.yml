@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - research/fx_clock_backtest.py
+      - fx_clock.py
       - .github/workflows/fx_backtest.yml
 
 permissions:
@@ -24,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pandas numpy
+      - run: pip install -r requirements.txt
       - name: Download USDJPY and EURUSD 5-minute bars (Dukascopy, 2011-09 to now)
         run: |
           for p in usdjpy eurusd; do
@@ -33,3 +34,5 @@ jobs:
           ls -la data; head -3 data/*.csv
       - name: Backtest
         run: python research/fx_clock_backtest.py data/USDJPY.csv data/EURUSD.csv
+      - name: Preview the Discord plan (dry run)
+        run: python fx_clock.py --dry-run
