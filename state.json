@@ -56,5 +56,6 @@
   "URI|SELL|EMA9 crossed below EMA21": "2026-12-14T00:00:00",
   "VTRS|SELL|EMA9 crossed below EMA21": "2026-12-14T00:00:00",
   "XYL|SELL|EMA9 crossed below EMA21": "2026-12-14T00:00:00",
-  "FIS|BUY|RSI recovered above 30 (was oversold)": "2026-12-14T00:00:00"
+  "FIS|BUY|RSI recovered above 30 (was oversold)": "2026-12-14T00:00:00",
+  "NVDA|BUY|RSI recovered above 30 (was oversold)": "2026-12-16T00:00:00"
 }
