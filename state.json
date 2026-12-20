@@ -85,5 +85,6 @@
   "WSM|BUY|RSI recovered above 30 (was oversold)": "2026-12-18T00:00:00",
   "ZBH|SELL|EMA9 crossed below EMA21": "2026-12-18T00:00:00",
   "DOGE-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-17T00:00:00",
-  "XTZ-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-17T00:00:00"
+  "XTZ-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-17T00:00:00",
+  "ATOM-USD|BUY|RSI recovered above 30 (was oversold)": "2026-12-18T00:00:00"
 }
