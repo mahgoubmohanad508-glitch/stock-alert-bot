@@ -182,5 +182,6 @@
   "ROK|BUY|EMA9 crossed above EMA21": "2026-12-23T00:00:00",
   "ZTS|BUY|EMA9 crossed above EMA21": "2026-12-23T00:00:00",
   "AAVE-USD|BUY|EMA9 crossed above EMA21": "2026-12-24T00:00:00",
-  "TRX-USD|BUY|EMA9 crossed above EMA21": "2026-12-24T00:00:00"
+  "TRX-USD|BUY|EMA9 crossed above EMA21": "2026-12-24T00:00:00",
+  "ETH-USD|BUY|EMA9 crossed above EMA21": "2026-12-25T00:00:00"
 }
